@@ -25,8 +25,18 @@ const browser=await chromium.launch({headless:true,channel:"chrome"});
 const page=await browser.newPage({viewport:{width:1360,height:1000}});const errors=[];page.on('pageerror',e=>errors.push(e.message));
 let alarmToggleStatus=200;const alarmToggles=[];
 let notificationStatus=200;const notifications=[];
-const requests=[];let config={ok:true,controlSecret:'test-notification-secret',language:'cs',dataSource:'open-meteo',leftSide:{},rightSide:{},metricA:{},metricB:{},dayBrightness:80,nightBrightness:10,clockStyle:'digital',timeFont:'barlow',saveConfirmationId:''};let saves=0,active=0,maxActive=0,saveMode="ok";
-await page.route('**/api/**',async route=>{const req=route.request(),url=new URL(req.url());if(url.pathname==='/')return route.fulfill({contentType:'text/html',headers:{'Content-Encoding':'gzip'},body:compressedHtml});if(url.pathname==='/ui-language.js')return route.fulfill({contentType:'text/javascript',headers:{'Content-Encoding':'gzip'},body:compressedLocalization});let data={ok:true};if(url.pathname.endsWith('/notification')){notifications.push(JSON.parse(req.postData()));assert(req.headers()['content-type'].includes('application/json'));await new Promise(r=>setTimeout(r,150));return route.fulfill({status:notificationStatus,contentType:'application/json',body:JSON.stringify(notificationStatus===200?{ok:true}:{ok:false,message:'Displej je vypnutý.'})})}if(url.pathname==='/api/alarms/enabled'){const body=Object.fromEntries(new URLSearchParams(req.postData()));assert.deepEqual(Object.keys(body),['enabled']);alarmToggles.push(body);await new Promise(r=>setTimeout(r,150));if(alarmToggleStatus!==200)return route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({ok:false,message:'Stav budíku se nepodařilo uložit.'})});config.alarmsEnabled=body.enabled==='1';return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,alarmsEnabled:config.alarmsEnabled,alarmNext:'test'})});}if(url.pathname==='/api/config'){if(req.method()==='POST'){saves++;const body=Object.fromEntries(new URLSearchParams(req.postData()));assert(Buffer.byteLength(body.openMeteoCity)<64,'city exceeds firmware buffer');config={...config,...body,alarms:JSON.parse(body.alarms||"[]"),alarmsEnabled:config.alarmsEnabled!==false,forecastTemperatureEntityId:body.forecastTemperatureEntity??config.forecastTemperatureEntityId,use12HourFormat:body.use12HourFormat==="1",automaticDayNight:body.automaticDayNight==="1",automaticRadarRotation:body.automaticRadarRotation==="1"};if(saveMode==="lost")return route.abort("failed");if(saveMode==="wrong")config.saveConfirmationId="different";}data=config;}else if(url.pathname.endsWith('/preview')){active++;maxActive=Math.max(maxActive,active);requests.push({url:url.pathname,data:Object.fromEntries(new URLSearchParams(req.postData()))});await new Promise(r=>setTimeout(r,240));active--;}else if(url.pathname==='/api/update-status'){await new Promise(r=>setTimeout(r,2500));data={ok:true,currentVersion:'test',state:'current'};}return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});});
+const weatherUnits={
+  definitions:{
+    "°C":["temperature",1,0],"°F":["temperature",5/9,32],
+    "km/h":["wind",1,0],mph:["wind",1.609344,0],
+    hPa:["pressure",1,0],Pa:["pressure",0.01,0],inHg:["pressure",33.8638866667,0],
+    mm:["rain",1,0],cm:["rain",10,0],in:["rain",25.4,0],
+  },
+  profiles:{temperature:["°C","°F"],wind:["km/h","mph"],pressure:["hPa","inHg"],rain:["mm","in"],snow:["cm","in"]},
+  openMeteo:{temperature_2m:["°C","temperature"],wind_speed_10m:["km/h","wind"],snowfall:["cm","snow"]},
+};
+const requests=[];let config={ok:true,unitProfile:"metric",weatherUnits,controlSecret:'test-notification-secret',language:'cs',dataSource:'open-meteo',leftSide:{},rightSide:{},metricA:{},metricB:{},dayBrightness:80,nightBrightness:10,clockStyle:'digital',timeFont:'barlow',saveConfirmationId:''};let saves=0,active=0,maxActive=0,saveMode="ok";
+await page.route('**/api/**',async route=>{const req=route.request(),url=new URL(req.url());if(url.pathname==='/')return route.fulfill({contentType:'text/html',headers:{'Content-Encoding':'gzip'},body:compressedHtml});if(url.pathname==='/ui-language.js')return route.fulfill({contentType:'text/javascript',headers:{'Content-Encoding':'gzip'},body:compressedLocalization});let data={ok:true};if(url.pathname.endsWith('/notification')){notifications.push(JSON.parse(req.postData()));assert(req.headers()['content-type'].includes('application/json'));await new Promise(r=>setTimeout(r,150));return route.fulfill({status:notificationStatus,contentType:'application/json',body:JSON.stringify(notificationStatus===200?{ok:true}:{ok:false,message:'Displej je vypnutý.'})})}if(url.pathname==='/api/alarms/enabled'){const body=Object.fromEntries(new URLSearchParams(req.postData()));assert.deepEqual(Object.keys(body),['enabled']);alarmToggles.push(body);await new Promise(r=>setTimeout(r,150));if(alarmToggleStatus!==200)return route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({ok:false,message:'Stav budíku se nepodařilo uložit.'})});config.alarmsEnabled=body.enabled==='1';return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,alarmsEnabled:config.alarmsEnabled,alarmNext:'test'})});}if(url.pathname==='/api/config'){if(req.method()==='POST'){saves++;const body=Object.fromEntries(new URLSearchParams(req.postData()));assert(Buffer.byteLength(body.openMeteoCity)<64,'city exceeds firmware buffer');config={...config,...body,alarms:JSON.parse(body.alarms||"[]"),alarmsEnabled:config.alarmsEnabled!==false,forecastTemperatureEntityId:body.forecastTemperatureEntity??config.forecastTemperatureEntityId,use12HourFormat:body.use12HourFormat==="1",useFahrenheit:body.unitProfile?body.unitProfile==="american":!!config.useFahrenheit,automaticDayNight:body.automaticDayNight==="1",automaticRadarRotation:body.automaticRadarRotation==="1"};for(const side of ["left","right"]){if(body[side+"Preset"]==="auto"){config[side+"Side"]={...config[side+"Side"],preset:"auto",custom:false,name:body[side+"Name"],suffix:""};}}if(saveMode==="lost")return route.abort("failed");if(saveMode==="wrong")config.saveConfirmationId="different";}data=config;}else if(url.pathname.endsWith('/preview')){active++;maxActive=Math.max(maxActive,active);requests.push({url:url.pathname,data:Object.fromEntries(new URLSearchParams(req.postData()))});await new Promise(r=>setTimeout(r,240));active--;}else if(url.pathname==='/api/update-status'){await new Promise(r=>setTimeout(r,2500));data={ok:true,currentVersion:'test',state:'current'};}return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});});
 const start=Date.now();await page.goto(origin+'/');await page.locator('#configForm').waitFor({state:'visible'});assert(Date.now()-start<2400,'form blocked by firmware');
 console.log('form visible before delayed firmware status');console.log(await page.title());
 await page.locator('[data-tab="display"]').click();
@@ -46,6 +56,142 @@ assert(await page.locator('#analogBackgroundColor').isVisible());assert.equal(aw
 await page.locator('#analogBackgroundColor').fill('#000000');await page.locator('#analogBackgroundColor').dispatchEvent('change');await page.evaluate(()=>flushPreviews());
 assert.equal(requests.filter(r=>r.url==='/api/clock-appearance/preview').at(-1).data.analogBackgroundColor,'#000000');
 await page.evaluate(()=>saveConfiguration());assert.equal(config.analogBackgroundColor,'#000000');assert.equal(await page.locator('#analogBackgroundColor').inputValue(),'#000000');
+const unitProfile=page.locator('#unitProfile');
+assert.equal(await unitProfile.inputValue(),'metric');
+await unitProfile.selectOption('american');
+await page.evaluate(()=>flushPreviews());
+const profilePreview=requests.filter(r=>r.url==='/api/clock-appearance/preview').at(-1);
+assert.deepEqual(profilePreview.data,{compact:'1',unitProfile:'american'});
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.useFahrenheit,true);
+assert.equal(await unitProfile.inputValue(),'american');
+await page.locator('input[name="clockStyle"][value="retro-lcd"]').check();
+assert(await unitProfile.isVisible());
+await unitProfile.selectOption('metric');
+await page.evaluate(()=>flushPreviews());
+assert.equal(requests.filter(r=>r.url==='/api/clock-appearance/preview'&&r.data.clockStyle).at(-1).data.clockStyle,'retro-lcd');
+assert.equal(requests.filter(r=>r.url==='/api/clock-appearance/preview'&&r.data.unitProfile).at(-1).data.unitProfile,'metric');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.useFahrenheit,false);
+// Read temperature bounds in the selected unit and submit them in their source units.
+const previousConfig=config;
+config={...config,unitProfile:"american",useFahrenheit:true,dataSource:"home-assistant",homeAssistantUrl:"http://synthetic.invalid",
+  leftSide:{entityId:"sensor.celsius",preset:"temperature"},
+  rightSide:{entityId:"sensor.fahrenheit",preset:"temperature"},
+  metricA:{entityId:"sensor.temperature_used_as_humidity",preset:"humidity"},
+  homeAssistantMetricUnits:["°C","°F","°C",null],
+  homeAssistantMetricQuantities:["temperature","temperature","temperature",""],
+  leftValueColorScale:[{value:10,color:"#4ccbec"},{value:20.0000019,color:"#32d4ff"}],
+  rightValueColorScale:[{value:50,color:"#ffb843"}],
+  metricAColorScale:[{value:75,color:"#65c744"}],
+  retroProgressSource:0,retroProgressMin:10,retroProgressMax:20};
+await page.evaluate(()=>loadConfig());
+const leftThreshold=page.locator('[name="leftValueColorValue0"]');
+const rightThreshold=page.locator('[name="rightValueColorValue0"]');
+const humidityThreshold=page.locator('[name="metricAColorValue0"]');
+assert.equal(await leftThreshold.inputValue(),'50');
+assert.equal(await rightThreshold.inputValue(),'50');
+assert.equal(await humidityThreshold.inputValue(),'75');
+assert.equal(await page.locator('#metricAColorScale .threshold-unit').first().textContent(),' (%)');
+assert.equal(await page.locator('#leftValueColorScale .threshold-unit').first().textContent(),' (°F)');
+assert.equal(await page.locator('#retroProgressMin').inputValue(),'50');
+assert.equal(await page.locator('#retroProgressMax').inputValue(),'68');
+await unitProfile.selectOption('metric');
+assert.equal(await leftThreshold.inputValue(),'10');
+assert.equal(await rightThreshold.inputValue(),'10');
+await unitProfile.selectOption('american');
+await page.locator('[data-tab="values"]').click();
+await page.locator('#leftPreset').selectOption('humidity');
+assert.equal(await page.locator('#leftSuffix').inputValue(),'%');
+assert.equal(await leftThreshold.inputValue(),'10');
+assert.equal(await page.locator('#retroProgressMax').inputValue(),'20');
+await page.locator('#leftPreset').selectOption('temperature');
+assert.equal(await leftThreshold.inputValue(),'50');
+assert.equal(await page.locator('#retroProgressMax').inputValue(),'68');
+await leftThreshold.fill('59');
+await rightThreshold.fill('59');
+await page.locator('[data-tab="display"]').click();
+await page.locator('#retroProgressMax').fill('77');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(Number(config.leftValueColorValue0),15);
+assert.equal(Number(config.leftValueColorValue1),20.0000019);
+assert.equal(Number(config.rightValueColorValue0),59);
+assert.equal(Number(config.metricAColorValue0),75);
+assert.equal(Number(config.retroProgressMax),25);
+await page.locator('[data-tab="values"]').click();
+await page.locator('#leftPreset').selectOption('auto');
+await page.locator('#rightPreset').selectOption('auto');
+assert.equal(await page.locator('#leftName').isEnabled(),true);
+assert.equal(await page.locator('#leftName').inputValue(),'');
+assert.equal(await page.locator('#leftSuffix').isDisabled(),true);
+assert.equal(await page.locator('#leftSuffix').inputValue(),'°F');
+assert.equal(await leftThreshold.inputValue(),'50');
+await page.locator('#rightName').fill('Teplota u okna');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.leftPreset,'auto');
+assert.equal(config.leftName,'');
+assert.equal(config.rightPreset,'auto');
+assert.equal(config.rightName,'Teplota u okna');
+assert.equal(await page.locator('#leftPreset').inputValue(),'auto');
+assert.equal(await page.locator('#leftName').inputValue(),'');
+assert.equal(await page.locator('#rightName').inputValue(),'Teplota u okna');
+config={...previousConfig,unitProfile:"american",useFahrenheit:true,retroProgressSource:0,retroProgressMin:10,retroProgressMax:25};
+await page.evaluate(()=>loadConfig());
+await page.locator('[data-tab="display"]').click();
+assert.equal(await page.locator('#retroProgressMax').inputValue(),'77');
+await page.locator('#retroProgressMin').fill('41');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(Number(config.retroProgressMin),5);
+// HA Auto recognizes wind, pressure and precipitation from the entity metadata.
+config={...previousConfig,unitProfile:"legacy",useFahrenheit:true,dataSource:"home-assistant",
+  homeAssistantUrl:"http://synthetic.invalid",
+  leftSide:{entityId:"sensor.wind",preset:"auto"},
+  rightSide:{entityId:"sensor.pressure",preset:"pressure"},
+  metricA:{entityId:"sensor.rain",preset:"auto"},
+  homeAssistantMetricUnits:["mph","Pa","mm",null],
+  homeAssistantMetricQuantities:["wind","pressure","rain",""],
+  leftValueColorScale:[{value:10,color:"#4ccbec"}],
+  rightValueColorScale:[{value:101300,color:"#ffb843"}],
+  metricAColorScale:[{value:25.4,color:"#65c744"}],
+  retroProgressSource:1,retroProgressMin:100000,retroProgressMax:105000};
+await page.evaluate(()=>loadConfig());
+assert.equal(await unitProfile.inputValue(),'legacy');
+assert.equal(await unitProfile.locator('option').first().textContent(),'Neměnit jednotky (°F)');
+assert.equal(await leftThreshold.inputValue(),'10');
+assert.equal(await rightThreshold.inputValue(),'101300');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.unitProfile,'legacy');
+assert.equal(config.useFahrenheit,true);
+await unitProfile.selectOption('american');
+assert.equal(await leftThreshold.inputValue(),'10');
+assert.equal(await humidityThreshold.inputValue(),'1');
+assert(Math.abs(Number(await rightThreshold.inputValue())-29.914)<0.001);
+assert(Math.abs(Number(await page.locator('#retroProgressMin').inputValue())-29.52998)<0.001);
+await unitProfile.selectOption('metric');
+assert.equal(await leftThreshold.inputValue(),'16.09344');
+assert.equal(await rightThreshold.inputValue(),'1013');
+assert.equal(await humidityThreshold.inputValue(),'25.4');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(Number(config.leftValueColorValue0),10);
+assert.equal(Number(config.rightValueColorValue0),101300);
+assert.equal(Number(config.metricAColorValue0),25.4);
+assert.equal(Number(config.retroProgressMin),100000);
+// Retro LCD shares the same profile when switching between Open-Meteo and TMEP.
+const weatherSlots=[
+  {value:"wind_speed_10m",name:"VÍTR"},
+  {value:"snowfall",name:"SNÍH"},
+  {source:"tmep",tmepSensorId:"42",tmepField:"tlak",unit:"Pa",name:"TLAK"},
+];
+for(const [slot,nativeMax,expected] of [[0,16.09344,10],[1,2.54,1],[2,100000,29.52998]]){
+  config={...previousConfig,unitProfile:"american",useFahrenheit:true,openMeteoSlots:weatherSlots,
+    retroProgressSource:slot,retroProgressMin:0,retroProgressMax:nativeMax};
+  await page.evaluate(()=>loadConfig());
+  assert(Math.abs(Number(await page.locator('#retroProgressMax').inputValue())-expected)<0.001);
+  await page.evaluate(()=>saveConfiguration());
+  assert.equal(Number(config.retroProgressMax),nativeMax);
+}
+config={...previousConfig};
+await page.evaluate(()=>loadConfig());
 // Style changes share the same queue and cannot reset newer local selections.
 await page.locator('input[name="clockStyle"][value="analog"]').check();await page.waitForTimeout(150);await page.locator('input[name="clockStyle"][value="digital"]').check();await page.waitForTimeout(600);assert.equal(await page.locator('input[name="clockStyle"]:checked').inputValue(),'digital');assert.equal(maxActive,1);
 await page.locator('#headerSaveButton').click();await page.waitForFunction(()=>!settingsSaving);
@@ -68,6 +214,7 @@ assert(await page.locator('#forecastDisplaySeconds').isVisible());
 assert.equal(await page.locator('#automaticRadarRotation').isDisabled(),false);
 await page.evaluate(()=>applyDeviceLanguage('en'));await page.waitForTimeout(150);
 assert(await page.getByText('Show forecast for',{exact:true}).isVisible());
+assert(await page.getByText('Weather units',{exact:true}).isVisible());
 await page.screenshot({path:'/tmp/clock-web-desktop-'+Date.now()+'.png'});
 await page.setViewportSize({width:390,height:844});await page.screenshot({path:'/tmp/clock-web-mobile-'+Date.now()+'.png'});
 assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);

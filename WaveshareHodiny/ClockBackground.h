@@ -34,7 +34,11 @@ void clockBackgroundLoop();
 bool clockBackgroundOptionsValid(const ClockBackgroundOptions &value);
 bool clockBackgroundBackupRead(size_t offset, uint8_t *data, size_t length);
 bool clockBackgroundRestoreWrite(size_t offset, const uint8_t *data, size_t length);
-bool clockBackgroundStageRestore(ClockBackgroundOptions next, size_t imageBytes);
+enum class ClockBackgroundRestoreResult : uint8_t {
+  Staged, MissingOptions, InvalidOptions, ImageSizeMismatch, ImageReadFailed,
+  ImageChecksumMismatch, SettingsWriteFailed,
+};
+ClockBackgroundRestoreResult clockBackgroundStageRestore(size_t imageBytes);
 void clockBackgroundRestoreEnd();
 
 File clockBackgroundOpenImage();

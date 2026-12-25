@@ -268,6 +268,19 @@ independent of language; the default is 24-hour time. The leading hour zero
 setting is shared too; LCD retains the first digit's inactive segments when
 it is disabled.
 
+In **Display → Display appearance → Weather units**, choose **Metric** (°C,
+km/h, hPa, mm of rain and cm of snow) or **US customary** (°F, mph, inHg and
+inches). The profile applies to all faces and the forecast. Open-Meteo supplies
+metric data. For Home Assistant and TMEP, conversion uses the sensor's unit.
+Humidity percentages, wind direction and UV index keep their own units.
+
+In Home Assistant settings, a manually selected **Type** takes precedence.
+With **Auto**, the clock uses the entity's metadata and uses its name when
+the custom name is blank. Enter color thresholds and Retro LCD gauge limits
+in the selected units. Switching profiles preserves the limits. New
+installations use Metric. Existing settings and backups retain their previous
+units until you select a profile.
+
 Retro LCD offers **Fixed weekday positions** (disabled by default): seven
 positions in Czech and nine in English, with inactive characters around shorter
 names. Disabling it restores the precisely centered name without surrounding

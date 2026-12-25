@@ -251,6 +251,8 @@ bool roomUsesWeatherIcon = false;
 bool homeAssistantStatusRelevant = true;
 char outsideUnit[16] = "°C";
 char roomUnit[16] = "°C";
+WeatherUnitProfile displayUnitProfile = WeatherUnitProfile::Metric;
+bool displayFahrenheit = false;
 uint8_t outsideDecimals = 1;
 uint8_t roomDecimals = 1;
 bool weatherConfigured = false;
@@ -1889,25 +1891,25 @@ void applyAnalogColors() {
       redNight ? COLOR_ERROR
                : analogMonochromeValuesEnabled
                      ? unifiedColor
-                     : metricColorForValue(currentValues.leftTemperatureC,
+                     : metricColorForValue(currentValues.metrics[CLOCK_METRIC_LEFT].value,
                                            leftValueColorScale);
   const lv_color_t room =
       redNight ? COLOR_ERROR
                : analogMonochromeValuesEnabled
                      ? unifiedColor
-                     : metricColorForValue(currentValues.rightTemperatureC,
+                     : metricColorForValue(currentValues.metrics[CLOCK_METRIC_RIGHT].value,
                                            rightValueColorScale);
   const lv_color_t metricA =
       redNight ? COLOR_ERROR
                : analogMonochromeValuesEnabled
                      ? unifiedColor
-                     : metricColorForValue(currentValues.metricAValue,
+                     : metricColorForValue(currentValues.metrics[CLOCK_METRIC_A].value,
                                            metricAColorScale);
   const lv_color_t metricB =
       redNight ? COLOR_ERROR
                : analogMonochromeValuesEnabled
                      ? unifiedColor
-                     : metricColorForValue(currentValues.metricBValue,
+                     : metricColorForValue(currentValues.metrics[CLOCK_METRIC_B].value,
                                            metricBColorScale);
   lv_obj_t *outsideLabels[] = {
       analogOutsideTitleLabel, analogOutsideValueLabel,
@@ -2023,15 +2025,15 @@ lv_obj_t *makeDivider(lv_obj_t *parent, int width, int height, int x, int y) {
   return divider;
 }
 
-void setTopValue(float value, uint8_t decimals, int centerX,
+void setTopValue(DisplayReading reading, uint8_t decimals, int centerX,
                  lv_obj_t *integerLabel, lv_obj_t *decimalLabel,
                  lv_obj_t *unitLabel) {
   char valueText[20];
-  if (std::isnan(value)) {
+  if (std::isnan(reading.value)) {
     snprintf(valueText, sizeof(valueText), "--");
   } else {
     snprintf(valueText, sizeof(valueText), "%.*f", constrain(decimals, 0, 2),
-             value);
+             reading.value);
   }
 
   char *decimalPoint = strchr(valueText, '.');
@@ -2043,6 +2045,7 @@ void setTopValue(float value, uint8_t decimals, int centerX,
 
   lv_label_set_text(integerLabel, valueText);
   lv_label_set_text(decimalLabel, decimalText);
+  setLabelTextIfChanged(unitLabel, reading.unit);
   lv_obj_update_layout(integerLabel);
   lv_obj_update_layout(decimalLabel);
   lv_obj_update_layout(unitLabel);
@@ -2551,10 +2554,10 @@ void applyDashboardColors() {
     lv_obj_set_style_img_recolor_opa(roomWeatherAnimation, LV_OPA_COVER, 0);
   } else {
     const lv_color_t configuredOutsideColor =
-        metricColorForValue(currentValues.leftTemperatureC,
+        metricColorForValue(currentValues.metrics[CLOCK_METRIC_LEFT].value,
                             leftValueColorScale);
     const lv_color_t configuredRoomColor =
-        metricColorForValue(currentValues.rightTemperatureC,
+        metricColorForValue(currentValues.metrics[CLOCK_METRIC_RIGHT].value,
                             rightValueColorScale);
     setTextColor(timeLabel, configuredColor(timeColor));
     setTextColor(timePeriodLabel, configuredColor(timeColor));
@@ -2582,12 +2585,12 @@ void applyDashboardColors() {
     setTextColor(roomUnitLabel, configuredRoomColor);
     setTextColor(roomIconLabel, configuredColor(rightWeatherIconColor));
     const lv_color_t co2Color =
-        metricColorForValue(currentValues.metricAValue, metricAColorScale);
+        metricColorForValue(currentValues.metrics[CLOCK_METRIC_A].value, metricAColorScale);
     setTextColor(co2TitleLabel, co2Color);
     setTextColor(co2ValueLabel, co2Color);
     setTextColor(co2UnitLabel, co2Color);
     const lv_color_t configuredMetricBColor =
-        metricColorForValue(currentValues.metricBValue, metricBColorScale);
+        metricColorForValue(currentValues.metrics[CLOCK_METRIC_B].value, metricBColorScale);
     setTextColor(humidityTitleLabel, configuredMetricBColor);
     setTextColor(humidityValueLabel, configuredMetricBColor);
     setTextColor(humidityUnitLabel, configuredMetricBColor);
@@ -3541,30 +3544,10 @@ void clockDashboardApplyConfiguration(const ClockConfig &config) {
   metricBColorScale = config.metricBColorScale;
   const bool openMeteo = config.dataSource == CLOCK_DATA_SOURCE_OPEN_METEO;
   homeAssistantStatusRelevant = !openMeteo;
-  const auto openMeteoUnit = [](const char *value) -> const char * {
-    if (strcmp(value, "temperature_2m") == 0 ||
-        strcmp(value, "apparent_temperature") == 0)
-      return "°C";
-    if (strcmp(value, "relative_humidity_2m") == 0 ||
-        strcmp(value, "cloud_cover") == 0)
-      return "%";
-    if (strcmp(value, "pressure_msl") == 0 ||
-        strcmp(value, "surface_pressure") == 0)
-      return "hPa";
-    if (strcmp(value, "wind_speed_10m") == 0 ||
-        strcmp(value, "wind_gusts_10m") == 0)
-      return "km/h";
-    if (strcmp(value, "wind_direction_10m") == 0) return "°";
-    if (strcmp(value, "snowfall") == 0) return "cm";
-    if (strcmp(value, "precipitation") == 0 || strcmp(value, "rain") == 0 ||
-        strcmp(value, "showers") == 0)
-      return "mm";
-    return "";
-  };
   const auto slotUnit = [&](size_t index) -> const char * {
     return config.tmepSlots[index].enabled
                ? config.tmepSlots[index].unit
-               : openMeteoUnit(config.openMeteoSlots[index].value);
+               : openMeteoMetricUnit(config.openMeteoSlots[index].value).symbol;
   };
   const auto slotDecimals = [&](size_t index) -> uint8_t {
     return config.tmepSlots[index].decimals;
@@ -3683,8 +3666,6 @@ void clockDashboardApplyConfiguration(const ClockConfig &config) {
   setObjectVisible(roomIntegerLabel, roomConfigured);
   setObjectVisible(roomDecimalLabel, roomConfigured);
   setObjectVisible(roomUnitLabel, roomConfigured);
-  lv_label_set_text(outsideUnitLabel, outsideUnit);
-  lv_label_set_text(roomUnitLabel, roomUnit);
   const char *outsideIconGlyph = roomIconGlyph(openMeteo ? "weather" : config.leftSide.icon);
   lv_label_set_text(outsideIconLabel, outsideIconGlyph);
   if (!outsideConfigured || outsideIconGlyph[0] == '\0') {
@@ -3702,9 +3683,7 @@ void clockDashboardApplyConfiguration(const ClockConfig &config) {
     alignCenter(roomIconLabel, 142, 107);
   }
   lv_label_set_text(co2TitleLabel, metricAConfig.name);
-  lv_label_set_text(co2UnitLabel, metricAConfig.suffix);
   lv_label_set_text(humidityTitleLabel, metricBConfig.name);
-  lv_label_set_text(humidityUnitLabel, metricBConfig.suffix);
   setObjectVisible(co2TitleLabel, metricAConfigured);
   setObjectVisible(co2ValueLabel, metricAConfigured);
   setObjectVisible(co2UnitLabel, metricAConfigured);
@@ -3813,6 +3792,11 @@ void clockDashboardApplyConfiguration(const ClockConfig &config) {
 }
 
 void clockDashboardApplyAppearance(const ClockAppearanceConfig &appearance) {
+  const bool fahrenheit = displaysFahrenheit(appearance.unitProfile, appearance.useFahrenheit);
+  const bool unitsChanged = displayUnitProfile != appearance.unitProfile || displayFahrenheit != fahrenheit;
+  displayUnitProfile = appearance.unitProfile;
+  displayFahrenheit = fahrenheit;
+  forecastDialSetTemperatureUnit(fahrenheit ? TemperatureUnit::Fahrenheit : TemperatureUnit::Celsius);
   retroLcdSet12HourFormat(appearance.use12HourFormat);
   retroLcdSetFixedWeekday(appearance.retroFixedWeekday);
   retroLcdSetDateStyle(appearance.retroDateFormat);
@@ -3857,6 +3841,7 @@ void clockDashboardApplyAppearance(const ClockAppearanceConfig &appearance) {
       analogDateColor == appearanceDateColor &&
       monochromeWeatherIconColor == weatherColor &&
       dashboardContent != nullptr) {
+    if (unitsChanged) clockDashboardUpdate(currentValues);
     return;
   }
   const bool styleChanged = activeClockStyle != style;
@@ -3962,19 +3947,87 @@ void clockDashboardSwipePage(const ClockAppearanceConfig &appearance, bool radar
   completePageSlidePreparation(canSlide);
 }
 
+struct MetricPresentation {
+  DisplayReading reading;
+  const char *automaticName;
+};
+
+static void displayMetricReadings(const ClockValues &values,
+                                  MetricPresentation (&readings)[CLOCK_METRIC_COUNT]) {
+  const struct {
+    bool custom;
+    const char *preset;
+    const char *suffix;
+    const char *name;
+  } metrics[CLOCK_METRIC_COUNT] = {
+      {leftValueConfig.custom, leftValueConfig.preset, outsideUnit, dashboardRuntimeConfig.leftSide.name},
+      {rightValueConfig.custom, rightValueConfig.preset, roomUnit, dashboardRuntimeConfig.rightSide.name},
+      {metricAConfig.custom, metricAConfig.preset, metricAConfig.suffix, metricAConfig.name},
+      {metricBConfig.custom, metricBConfig.preset, metricBConfig.suffix, metricBConfig.name},
+  };
+  const bool fromHomeAssistant = dashboardRuntimeConfig.dataSource == CLOCK_DATA_SOURCE_HOME_ASSISTANT;
+  for (size_t slot = 0; slot < CLOCK_METRIC_COUNT; ++slot) {
+    const auto &metric = metrics[slot];
+    const auto &reading = values.metrics[slot];
+    const bool automatic = fromHomeAssistant && !metric.custom && strcmp(metric.preset, "auto") == 0;
+    const auto quantity = fromHomeAssistant
+        ? homeAssistantWeatherQuantity(metric.custom, metric.preset, metric.suffix, reading.quantity)
+        : reading.quantity;
+    const bool useSourceSuffix = reading.sourceUnit[0] && !fromHomeAssistant &&
+                                 displayUnitProfile != WeatherUnitProfile::Legacy;
+    const char *suffix = automatic || useSourceSuffix ? reading.sourceUnit : metric.suffix;
+    readings[slot].reading = weatherMetricForDisplay(
+        reading.value, reading.sourceUnit, suffix, quantity, displayUnitProfile, displayFahrenheit);
+    readings[slot].automaticName = automatic ? homeAssistantMetricName(
+        metric.name, reading.entityName, englishLanguage() ? "VALUE" : "HODNOTA") : nullptr;
+  }
+}
+
+static bool updateAutomaticMetricTitle(lv_obj_t *label, const MetricPresentation &metric,
+                                       lv_coord_t availableWidth) {
+  const char *name = metric.automaticName;
+  if (!name) return false;
+  const lv_font_t *font = lv_obj_get_style_text_font(label, 0);
+  const lv_coord_t letterSpacing = lv_obj_get_style_text_letter_space(label, 0);
+  size_t length = strlen(name);
+  if (lv_txt_get_width(name, length, font, letterSpacing, LV_TEXT_FLAG_NONE) <= availableWidth)
+    return setLabelTextIfChanged(label, name);
+
+  char shortened[CLOCK_ROOM_NAME_LENGTH + 3];
+  do {
+    --length;
+    while (length && (static_cast<uint8_t>(name[length]) & 0xC0) == 0x80) --length;
+    memcpy(shortened, name, length);
+    memcpy(shortened + length, "...", 4);
+  } while (length && lv_txt_get_width(shortened, length + 3, font, letterSpacing,
+                                      LV_TEXT_FLAG_NONE) > availableWidth);
+  return setLabelTextIfChanged(label, shortened);
+}
+
 static void updateRetroValues(const ClockValues &values) {
-  const ClockMetricConfig *configs[] = {&retroSideConfigs[0], &retroSideConfigs[1], &metricAConfig, &metricBConfig};
-  const float numbers[] = {values.leftTemperatureC, values.rightTemperatureC, values.metricAValue, values.metricBValue};
-  retroLcdSetProgress(retroProgressSource < 4 ? configs[retroProgressSource] : nullptr,
-                      retroProgressSource < 4 ? numbers[retroProgressSource] : NAN, retroProgressMin, retroProgressMax, retroProgressSegments);
+  ClockMetricConfig configs[CLOCK_METRIC_COUNT] = {
+      retroSideConfigs[0], retroSideConfigs[1], metricAConfig, metricBConfig};
+  MetricPresentation readings[CLOCK_METRIC_COUNT];
+  displayMetricReadings(values, readings);
+  for (size_t slot = 0; slot < CLOCK_METRIC_COUNT; ++slot) {
+    const auto &metric = readings[slot];
+    if (metric.reading.unit != configs[slot].suffix)
+      clockConfigCopy(configs[slot].suffix, sizeof(configs[slot].suffix), metric.reading.unit);
+    if (metric.automaticName)
+      copyHomeAssistantMetricText(metric.automaticName, configs[slot].name, sizeof(configs[slot].name));
+  }
+  const bool progressEnabled = retroProgressSource < CLOCK_METRIC_COUNT;
+  retroLcdSetProgress(progressEnabled ? &configs[retroProgressSource] : nullptr,
+                      progressEnabled ? values.metrics[retroProgressSource].value : NAN,
+                      retroProgressMin, retroProgressMax, retroProgressSegments);
   retroLcdSetWeather(retroSources[0] == 4, retroSources[1] == 4,
                      weatherConfigured ? openWeatherIconForCode(values.weatherCode, values.weatherIsDay) : nullptr);
-  const uint8_t left = retroSources[0] < 4 ? retroSources[0] : 0;
-  const uint8_t right = retroSources[1] < 4 ? retroSources[1] : 1;
+  const uint8_t left = retroSources[0] < CLOCK_METRIC_COUNT ? retroSources[0] : CLOCK_METRIC_LEFT;
+  const uint8_t right = retroSources[1] < CLOCK_METRIC_COUNT ? retroSources[1] : CLOCK_METRIC_RIGHT;
   ClockValues mapped = values;
-  mapped.metricAValue = numbers[left];
-  mapped.metricBValue = numbers[right];
-  retroLcdUpdate(mapped, *configs[left], *configs[right], englishLanguage(),
+  mapped.metrics[CLOCK_METRIC_A].value = readings[left].reading.value;
+  mapped.metrics[CLOCK_METRIC_B].value = readings[right].reading.value;
+  retroLcdUpdate(mapped, configs[left], configs[right], englishLanguage(),
                  redNightVisualEnabled(), wifiConnected, webActive, alarmArmed, alarmSkipVisible);
 }
 
@@ -4020,6 +4073,12 @@ void clockDashboardUpdate(const ClockValues &input) {
 
   const lv_img_dsc_t *weatherIcon =
       openWeatherIconForCode(values.weatherCode, values.weatherIsDay);
+  MetricPresentation readings[CLOCK_METRIC_COUNT];
+  displayMetricReadings(values, readings);
+  const auto &outside = readings[CLOCK_METRIC_LEFT].reading;
+  const auto &room = readings[CLOCK_METRIC_RIGHT].reading;
+  const auto &metricA = readings[CLOCK_METRIC_A].reading;
+  const auto &metricB = readings[CLOCK_METRIC_B].reading;
   if (analogLayoutEnabled()) {
     lv_obj_add_flag(roomWeatherAnimation, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(roomWeatherImage, LV_OBJ_FLAG_HIDDEN);
@@ -4048,25 +4107,31 @@ void clockDashboardUpdate(const ClockValues &input) {
       lv_obj_add_flag(weatherAnimation, LV_OBJ_FLAG_HIDDEN);
     }
 
+    if (updateAutomaticMetricTitle(analogOutsideTitleLabel, readings[CLOCK_METRIC_LEFT], 190))
+      alignCenter(analogOutsideTitleLabel, -112, -8);
+    if (updateAutomaticMetricTitle(analogRoomTitleLabel, readings[CLOCK_METRIC_RIGHT], 190))
+      alignCenter(analogRoomTitleLabel, 112, -8);
+    const bool titleAChanged = updateAutomaticMetricTitle(analogMetricATitleLabel, readings[CLOCK_METRIC_A], 165);
+    const bool titleBChanged = updateAutomaticMetricTitle(analogMetricBTitleLabel, readings[CLOCK_METRIC_B], 150);
     setAnalogTemperature(analogOutsideValueLabel, analogOutsideDecimalLabel,
-                         analogOutsideUnitLabel, values.leftTemperatureC,
-                         outsideDecimals, outsideUnit, -112, 28);
+                         analogOutsideUnitLabel, outside.value,
+                         outsideDecimals, outside.unit, -112, 28);
     setAnalogTemperature(analogRoomValueLabel, analogRoomDecimalLabel,
-                         analogRoomUnitLabel, values.rightTemperatureC,
-                         roomDecimals, roomUnit, 112, 28);
+                         analogRoomUnitLabel, room.value,
+                         roomDecimals, room.unit, 112, 28);
     const bool metricAChanged = setAnalogValue(
-        analogMetricAValueLabel, analogMetricAUnitLabel, values.metricAValue,
-        metricAConfig.decimals, metricAConfig.suffix, 28, 98);
+        analogMetricAValueLabel, analogMetricAUnitLabel, metricA.value,
+        metricAConfig.decimals, metricA.unit, 28, 98);
     const bool metricBChanged = setAnalogValue(
-        analogMetricBValueLabel, analogMetricBUnitLabel, values.metricBValue,
-        metricBConfig.decimals, metricBConfig.suffix, 28, 140);
-    if (metricAChanged)
+        analogMetricBValueLabel, analogMetricBUnitLabel, metricB.value,
+        metricBConfig.decimals, metricB.unit, 28, 140);
+    if (metricAChanged || titleAChanged)
       alignAnalogMetricLine(analogMetricATitleLabel, analogMetricAValueLabel,
                             analogMetricAUnitLabel, 98);
-    if (metricBChanged)
+    if (metricBChanged || titleBChanged)
       alignAnalogMetricLine(analogMetricBTitleLabel, analogMetricBValueLabel,
                             analogMetricBUnitLabel, 140, 4);
-    if (metricAChanged || metricBChanged) updateAnalogMetricDivider();
+    if (metricAChanged || metricBChanged || titleAChanged || titleBChanged) updateAnalogMetricDivider();
     applyAnalogColors();
     applyConnectionStatusColors();
     return;
@@ -4111,19 +4176,26 @@ void clockDashboardUpdate(const ClockValues &input) {
     lv_obj_add_flag(roomWeatherAnimation, LV_OBJ_FLAG_HIDDEN);
   }
 
-  setTopValue(values.leftTemperatureC, outsideDecimals, 118,
+  if (updateAutomaticMetricTitle(outsideTitleLabel, readings[CLOCK_METRIC_LEFT], 190))
+    alignCenter(outsideTitleLabel, -122, 5);
+  if (updateAutomaticMetricTitle(roomTitleLabel, readings[CLOCK_METRIC_RIGHT], 190))
+    alignCenter(roomTitleLabel, 127, 5);
+  if (updateAutomaticMetricTitle(co2TitleLabel, readings[CLOCK_METRIC_A], 200))
+    alignCenter(co2TitleLabel, 0, 69);
+  updateAutomaticMetricTitle(humidityTitleLabel, readings[CLOCK_METRIC_B], 145);
+  setTopValue(outside, outsideDecimals, 118,
               outsideIntegerLabel, outsideDecimalLabel, outsideUnitLabel);
-  setTopValue(values.rightTemperatureC, roomDecimals, 367, roomIntegerLabel,
+  setTopValue(room, roomDecimals, 367, roomIntegerLabel,
               roomDecimalLabel, roomUnitLabel);
   const lv_color_t outsideValueColor =
       redNightVisualEnabled()
           ? COLOR_ERROR
-          : metricColorForValue(values.leftTemperatureC,
+          : metricColorForValue(values.metrics[CLOCK_METRIC_LEFT].value,
                                 leftValueColorScale);
   const lv_color_t roomValueColor =
       redNightVisualEnabled()
           ? COLOR_ERROR
-          : metricColorForValue(values.rightTemperatureC,
+          : metricColorForValue(values.metrics[CLOCK_METRIC_RIGHT].value,
                                 rightValueColorScale);
   lv_obj_t *outsideValueLabels[] = {outsideTitleLabel, outsideIntegerLabel,
                                     outsideDecimalLabel, outsideUnitLabel};
@@ -4133,22 +4205,24 @@ void clockDashboardUpdate(const ClockValues &input) {
     setTextColor(label, outsideValueColor);
   for (lv_obj_t *label : roomValueLabels) setTextColor(label, roomValueColor);
 
-  formatMetricValue(text, sizeof(text), values.metricAValue,
+  formatMetricValue(text, sizeof(text), metricA.value,
                     metricAConfig.decimals);
   lv_label_set_text(co2ValueLabel, text);
+  setLabelTextIfChanged(co2UnitLabel, metricA.unit);
   alignCo2Value();
   const lv_color_t co2Color =
-      metricColorForValue(values.metricAValue, metricAColorScale);
+      metricColorForValue(values.metrics[CLOCK_METRIC_A].value, metricAColorScale);
   lv_obj_set_style_text_color(co2TitleLabel, co2Color, 0);
   lv_obj_set_style_text_color(co2ValueLabel, co2Color, 0);
   lv_obj_set_style_text_color(co2UnitLabel, co2Color, 0);
 
-  formatMetricValue(text, sizeof(text), values.metricBValue,
+  formatMetricValue(text, sizeof(text), metricB.value,
                     metricBConfig.decimals);
   lv_label_set_text(humidityValueLabel, text);
+  setLabelTextIfChanged(humidityUnitLabel, metricB.unit);
   alignMetricBValue();
   const lv_color_t metricBValueColor =
-      metricColorForValue(values.metricBValue, metricBColorScale);
+      metricColorForValue(values.metrics[CLOCK_METRIC_B].value, metricBColorScale);
   lv_obj_set_style_text_color(humidityTitleLabel, metricBValueColor, 0);
   lv_obj_set_style_text_color(humidityValueLabel, metricBValueColor, 0);
   lv_obj_set_style_text_color(humidityUnitLabel, metricBValueColor, 0);

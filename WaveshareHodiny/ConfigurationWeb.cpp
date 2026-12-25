@@ -207,6 +207,7 @@ ClockConfigLoadCallback configLoadCallback = nullptr;
 ClockSettingsApplyCallback committedSettingsCallback = nullptr;
 ClockConfigSaveCallback configSaveCallback = nullptr;
 ConfigurationWebStatusCallback webStatusCallback = nullptr;
+HomeAssistantMetricUnitCallback homeAssistantMetricUnitCallback = nullptr;
 SunTransitionTimesCallback sunTransitionTimesCallback = nullptr;
 HomeAssistantRefreshCallback homeAssistantRefreshCallback = nullptr;
 DayNightStatusCallback currentDayNightStatusCallback = nullptr;
@@ -546,6 +547,63 @@ String jsonEscape(const char *value) {
   return result;
 }
 
+void appendWeatherUnitsJson(String &result) {
+  result += F(",\"weatherUnits\":{\"definitions\":{");
+  bool first = true;
+  for (const auto &unit : WEATHER_UNITS) {
+    if (!first) result += ',';
+    first = false;
+    char conversion[80];
+    snprintf(conversion, sizeof(conversion), "\":[\"%s\",%.17g,%.17g]",
+             weatherQuantityName(unit.family), unit.scale, unit.zero);
+    result += '"';
+    result += jsonEscape(unit.symbol);
+    result += conversion;
+  }
+  result += F("},\"profiles\":{");
+  first = true;
+  for (const auto &profile : WEATHER_PROFILE_UNITS) {
+    if (!first) result += ',';
+    first = false;
+    result += '"';
+    result += profile.name;
+    result += F("\":[\"");
+    result += profile.metric;
+    result += F("\",\"");
+    result += profile.american;
+    result += F("\"]");
+  }
+  result += F("},\"openMeteo\":{");
+  first = true;
+  for (const auto &metric : OPEN_METEO_METRIC_UNITS) {
+    if (!first) result += ',';
+    first = false;
+    result += '"';
+    result += metric.field;
+    result += F("\":[\"");
+    result += metric.symbol;
+    result += F("\",\"");
+    result += weatherQuantityName(metric.quantity);
+    result += F("\"]");
+  }
+  result += F("}}");
+}
+
+const char *unitProfileName(WeatherUnitProfile profile) {
+  if (profile == WeatherUnitProfile::American) return "american";
+  if (profile == WeatherUnitProfile::Metric) return "metric";
+  return "legacy";
+}
+
+void appendUnitProfileJson(String &result, const ClockAppearanceConfig &saved,
+                           const ClockAppearanceConfig &active) {
+  result += F(",\"unitProfile\":\"");
+  result += unitProfileName(saved.unitProfile);
+  result += F("\",\"activeUnitProfile\":\"");
+  result += unitProfileName(active.unitProfile);
+  result += '"';
+}
+
 String metricJson(const ClockMetricConfig &metric) {
   String result = F("{\"custom\":");
   result += metric.custom ? F("true") : F("false");
@@ -617,19 +675,7 @@ String openMeteoSlotJson(const ClockOpenMeteoSlotConfig &slot,
 }
 
 bool validOpenMeteoValue(const String &value) {
-  static const char *values[] = {
-      "temperature_2m",       "apparent_temperature",
-      "relative_humidity_2m", "pressure_msl",
-      "surface_pressure",     "wind_speed_10m",
-      "wind_gusts_10m",       "wind_direction_10m",
-      "precipitation",        "rain",
-      "showers",              "snowfall",
-      "cloud_cover",          "uv_index",
-  };
-  for (const char *candidate : values) {
-    if (value == candidate) return true;
-  }
-  return false;
+  return openMeteoMetricUnit(value.c_str()).field[0] != '\0';
 }
 
 bool validTmepSensorId(const String &sensorId) {
@@ -866,6 +912,24 @@ void radarRangeState(uint16_t &savedRadiusKm, uint16_t &activeRadiusKm) {
 
 bool parseFiniteFloat(const String &text, float &value);
 
+bool readWeatherUnitsFromRequest(ClockAppearanceConfig &appearance) {
+  if (server.hasArg("unitProfile")) {
+    const String value = server.arg("unitProfile");
+    if (value == "metric") appearance.unitProfile = WeatherUnitProfile::Metric;
+    else if (value == "american") appearance.unitProfile = WeatherUnitProfile::American;
+    else return false;
+    appearance.useFahrenheit = appearance.unitProfile == WeatherUnitProfile::American;
+    return true;
+  }
+  if (!server.hasArg("useFahrenheit")) return true;
+  const String value = server.arg("useFahrenheit");
+  if (value != "0" && value != "1") return false;
+  if ((value == "1") != displaysFahrenheit(appearance.unitProfile, appearance.useFahrenheit))
+    appearance.unitProfile = WeatherUnitProfile::Legacy;
+  appearance.useFahrenheit = value == "1";
+  return true;
+}
+
 bool readAppearanceFromRequest(ClockAppearanceConfig &appearance) {
   if (currentAppearanceStateCallback != nullptr) {
     ClockAppearanceConfig saved, active;
@@ -877,6 +941,8 @@ bool readAppearanceFromRequest(ClockAppearanceConfig &appearance) {
     appearance.retroForegroundColor = active.retroForegroundColor;
     appearance.retroGhostOpacity = active.retroGhostOpacity;
     appearance.use12HourFormat = active.use12HourFormat;
+    appearance.useFahrenheit = active.useFahrenheit;
+    appearance.unitProfile = active.unitProfile;
     appearance.retroWeatherRaster = active.retroWeatherRaster;
     appearance.retroFixedWeekday = active.retroFixedWeekday;
     appearance.retroDateFormat = active.retroDateFormat;
@@ -889,6 +955,7 @@ bool readAppearanceFromRequest(ClockAppearanceConfig &appearance) {
     appearance.retroMetricADigits = active.retroMetricADigits;
     appearance.retroMetricBDigits = active.retroMetricBDigits;
   }
+  if (!readWeatherUnitsFromRequest(appearance)) return false;
   if (server.hasArg("animatedScreenTransitions")) {
     const String value = server.arg("animatedScreenTransitions");
     if (value != "0" && value != "1") return false;
@@ -1182,9 +1249,12 @@ void applyPreset(ClockMetricConfig &metric, const String &preset) {
   };
   static const Preset presets[] = {
       {"temperature", "TEPLOTA", "°C", 1},
+      {"auto", "", "", 1},
       {"co2", "CO₂", "ppm", 0},       {"voc", "VOC", "ppb", 0},
       {"pm25", "PM2.5", "µg/m³", 0}, {"pm10", "PM10", "µg/m³", 0},
       {"humidity", "VLHKOST", "%", 0}, {"pressure", "TLAK", "hPa", 0},
+      {"wind", "VÍTR", "km/h", 0}, {"rain", "SRÁŽKY", "mm", 1},
+      {"snow", "SNÍH", "cm", 1},
       {"aqi", "AQI", "", 0},          {"illuminance", "SVĚTLO", "lx", 0},
       {"noise", "HLUK", "dB", 0},     {"battery", "BATERIE", "%", 0},
   };
@@ -1201,6 +1271,12 @@ void applyPreset(ClockMetricConfig &metric, const String &preset) {
   metric.decimals = selected->decimals;
 }
 
+void readAutomaticMetricName(const String &prefix, char *name, size_t capacity) {
+  String overrideName = server.arg(prefix + "Name");
+  overrideName.trim();
+  copyHomeAssistantMetricText(overrideName.c_str(), name, capacity);
+}
+
 void readMetricFromForm(const char *prefix, ClockMetricConfig &metric) {
   const String fieldPrefix(prefix);
   metric.custom = server.arg(fieldPrefix + "Mode") == "custom";
@@ -1214,6 +1290,8 @@ void readMetricFromForm(const char *prefix, ClockMetricConfig &metric) {
                     server.arg(fieldPrefix + "Suffix"));
   } else {
     applyPreset(metric, server.arg(fieldPrefix + "Preset"));
+    if (strcmp(metric.preset, "auto") == 0)
+      readAutomaticMetricName(fieldPrefix, metric.name, sizeof(metric.name));
   }
   metric.decimals =
       constrain(server.arg(fieldPrefix + "Decimals").toInt(), 0, 2);
@@ -1241,7 +1319,9 @@ void readSideFromForm(const char *prefix, ClockSideConfig &side,
     clockConfigCopy(valueConfig.suffix, sizeof(valueConfig.suffix),
                     presetConfig.suffix);
   }
-  if (side.name[0] == '\0') {
+  if (strcmp(valueConfig.preset, "auto") == 0) {
+    readAutomaticMetricName(fieldPrefix, side.name, sizeof(side.name));
+  } else if (side.name[0] == '\0') {
     clockConfigCopy(side.name, sizeof(side.name), "HODNOTA");
   }
   valueConfig.decimals =
@@ -1438,7 +1518,7 @@ void handleGetConfig() {
   ClockAppearanceConfig activeAppearance;
   appearanceState(savedAppearance, activeAppearance);
   String result;
-  result.reserve(5000);
+  result.reserve(7000);
   result = F("{\"ok\":true,\"homeAssistantUrl\":\"");
   result += jsonEscape(config.homeAssistantUrl);
   result += F("\",\"saveConfirmationId\":\"");
@@ -1544,6 +1624,8 @@ void handleGetConfig() {
   result += savedAppearance.retroProgressSegments;
   result += F(",\"use12HourFormat\":");
   result += savedAppearance.use12HourFormat ? F("true") : F("false");
+  result += F(",\"useFahrenheit\":");
+  result += displaysFahrenheit(savedAppearance.unitProfile, savedAppearance.useFahrenheit) ? F("true") : F("false");
   result += F(",\"retroWeatherRaster\":");
   result += savedAppearance.retroWeatherRaster ? F("true") : F("false");
   result += F(",\"retroFixedWeekday\":");
@@ -1560,6 +1642,10 @@ void handleGetConfig() {
   result += activeAppearance.retroProgressSegments;
   result += F(",\"activeUse12HourFormat\":");
   result += activeAppearance.use12HourFormat ? F("true") : F("false");
+  result += F(",\"activeUseFahrenheit\":");
+  result += displaysFahrenheit(activeAppearance.unitProfile, activeAppearance.useFahrenheit) ? F("true") : F("false");
+  appendUnitProfileJson(result, savedAppearance, activeAppearance);
+  appendWeatherUnitsJson(result);
   result += F(",\"activeRetroWeatherRaster\":");
   result += activeAppearance.retroWeatherRaster ? F("true") : F("false");
   result += F(",\"activeRetroFixedWeekday\":");
@@ -1700,6 +1786,29 @@ void handleGetConfig() {
   result += metricJson(config.metricA);
   result += F(",\"metricB\":");
   result += metricJson(config.metricB);
+  if (config.dataSource == CLOCK_DATA_SOURCE_HOME_ASSISTANT && homeAssistantMetricUnitCallback) {
+    WeatherQuantity quantities[CLOCK_METRIC_COUNT] = {};
+    result += F(",\"homeAssistantMetricUnits\":[");
+    for (size_t slot = 0; slot < CLOCK_METRIC_COUNT; ++slot) {
+      if (slot != 0) result += ',';
+      const char *unit = homeAssistantMetricUnitCallback(slot, quantities[slot]);
+      if (unit) {
+        result += '"';
+        result += jsonEscape(unit);
+        result += '"';
+      } else {
+        result += F("null");
+      }
+    }
+    result += F("],\"homeAssistantMetricQuantities\":[");
+    for (size_t slot = 0; slot < CLOCK_METRIC_COUNT; ++slot) {
+      if (slot != 0) result += ',';
+      result += '"';
+      result += weatherQuantityName(quantities[slot]);
+      result += '"';
+    }
+    result += ']';
+  }
   result += F(",\"metricAColorScale\":");
   result += colorScaleJson(config.metricAColorScale);
   result += F(",\"metricBColorScale\":");
@@ -2502,7 +2611,15 @@ void handleRadarRangePreview() {
 void handleClockAppearancePreview() {
   extendWebAvailability();
   ClockAppearanceConfig appearance;
-  if (!readAppearanceFromRequest(appearance)) {
+  const bool unitsOnly = (server.hasArg("unitProfile") || server.hasArg("useFahrenheit")) && !server.hasArg("clockStyle");
+  if (unitsOnly) {
+    ClockAppearanceConfig saved;
+    appearanceState(saved, appearance);
+    if (!readWeatherUnitsFromRequest(appearance)) {
+      sendError(400, F("Profil jednotek počasí není platný."));
+      return;
+    }
+  } else if (!readAppearanceFromRequest(appearance)) {
     sendError(400, F("Typ nebo tón hodin není platný."));
     return;
   }
@@ -2548,6 +2665,8 @@ void handleClockAppearancePreview() {
   result += saved.retroProgressSegments;
   result += F(",\"use12HourFormat\":");
   result += saved.use12HourFormat ? F("true") : F("false");
+  result += F(",\"useFahrenheit\":");
+  result += displaysFahrenheit(saved.unitProfile, saved.useFahrenheit) ? F("true") : F("false");
   result += F(",\"retroWeatherRaster\":");
   result += saved.retroWeatherRaster ? F("true") : F("false");
   result += F(",\"retroFixedWeekday\":");
@@ -2564,6 +2683,9 @@ void handleClockAppearancePreview() {
   result += active.retroProgressSegments;
   result += F(",\"activeUse12HourFormat\":");
   result += active.use12HourFormat ? F("true") : F("false");
+  result += F(",\"activeUseFahrenheit\":");
+  result += displaysFahrenheit(active.unitProfile, active.useFahrenheit) ? F("true") : F("false");
+  appendUnitProfileJson(result, saved, active);
   result += F(",\"activeRetroWeatherRaster\":");
   result += active.retroWeatherRaster ? F("true") : F("false");
   result += F(",\"activeRetroFixedWeekday\":");
@@ -3182,7 +3304,8 @@ void configurationWebBegin(ClockConfigLoadCallback loadCallback,
                            ClockAppearanceChangeCallback appearancePreviewCallback,
                            ClockAppearanceChangeCallback appearanceSaveCallback,
                            ClockSettingsApplyCallback settingsApplyCallback,
-                           ClockConfigPreviewCallback previewCallback) {
+                           ClockConfigPreviewCallback previewCallback,
+                           HomeAssistantMetricUnitCallback metricUnitCallback) {
   configPreviewCallback = previewCallback;
   configLoadCallback = loadCallback;
   committedSettingsCallback = settingsApplyCallback;
@@ -3192,6 +3315,7 @@ void configurationWebBegin(ClockConfigLoadCallback loadCallback,
   webStatusCallback = statusCallback;
   sunTransitionTimesCallback = sunTimesCallback;
   homeAssistantRefreshCallback = refreshCallback;
+  homeAssistantMetricUnitCallback = metricUnitCallback;
   currentDayNightStatusCallback = dayNightStatusCallback;
   currentDisplayPowerCallback = displayPowerCallback;
   currentDisplayPowerStatusCallback = displayPowerStatusCallback;

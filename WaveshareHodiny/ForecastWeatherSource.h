@@ -1,5 +1,7 @@
 #pragma once
 #include "HourlyForecast.h"
+#include "TemperatureUnit.h"
+#include "WeatherUnits.h"
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -16,11 +18,18 @@ inline float forecastSensorTemperature(const char *state, const char *unit) {
   char *end = nullptr;
   const float value = std::strtof(state, &end);
   if (end == state || *end != '\0' || !std::isfinite(value)) return NAN;
-  float celsius = NAN;
-  if (!std::strcmp(unit, "°C")) celsius = value;
-  else if (!std::strcmp(unit, "°F")) celsius = (value - 32.0f) / 1.8f;
-  else if (!std::strcmp(unit, "K")) celsius = value - 273.15f;
+  const TemperatureUnit sourceUnit = parseTemperatureUnit(unit);
+  if (sourceUnit == TemperatureUnit::Unknown) return NAN;
+  const float celsius = convertTemperature(value, sourceUnit, TemperatureUnit::Celsius);
   return celsius >= -100 && celsius <= 70 ? celsius : NAN;
 }
 
 float forecastEntityTemperature(const char *json, bool sensor);
+inline const char *homeAssistantMetricName(const char *overrideName,
+                                          const char *entityName, const char *fallback) {
+  if (overrideName[0]) return overrideName;
+  return entityName[0] ? entityName : fallback;
+}
+void copyHomeAssistantMetricText(const char *text, char *output, size_t capacity);
+WeatherQuantity readHomeAssistantMetricLabels(const char *json, char *name, size_t nameCapacity,
+                                              char *unit, size_t unitCapacity);

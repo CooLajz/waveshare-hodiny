@@ -6,6 +6,16 @@
 
 #include "ForecastWeatherSource.h"
 
+enum ClockMetricSlot { CLOCK_METRIC_LEFT, CLOCK_METRIC_RIGHT, CLOCK_METRIC_A,
+                       CLOCK_METRIC_B, CLOCK_METRIC_COUNT };
+
+struct ClockMetricReading {
+  float value = NAN;
+  WeatherQuantity quantity = WeatherQuantity::None;
+  char entityName[CLOCK_METRIC_NAME_LENGTH] = "";
+  char sourceUnit[CLOCK_METRIC_SUFFIX_LENGTH] = "";
+};
+
 struct ClockValues {
   ForecastHour forecastWeather;
   float forecastTemperatureOverrideC = NAN;
@@ -17,10 +27,8 @@ struct ClockValues {
   uint64_t nextSunsetTimestamp = 0;
   bool dayNightLightStateAvailable = false;
   bool dayNightLightOn = false;
-  float leftTemperatureC = NAN;
-  float rightTemperatureC = NAN;
-  float metricAValue = NAN;
-  float metricBValue = NAN;
+  ClockMetricReading metrics[CLOCK_METRIC_COUNT];
+  uint32_t homeAssistantMetricRevision = 0;
   bool homeAssistantOnline = false;
 };
 

@@ -35,9 +35,14 @@ After the final authentication tag, configuration/options validation and file
 CRC readback, the image selector and all settings commit in the same SettingsStore
 transaction. A failure or power loss before selection leaves the previous image
 and settings selected. Unselected bytes need not be deleted. Restoring a backup
-without an image clears image presence; importing an old settings-only backup
-uses default background options. Wi-Fi remains excluded and untouched.
-The browser shows progress and explains temporary display blanking.
+without an image clears image presence. A supported backup without either image
+bytes or a background settings record uses default background options. When a
+record exists, its values and image presence must agree with the bundle.
+Wi-Fi remains excluded and untouched.
+The browser shows image progress and explains temporary display blanking while
+restoring an image. With no image it shows a verification step. If the reply to
+the last import block is lost, the browser checks the saved receipt before
+reporting the outcome.
 
 ## Encrypted settings format 1 (also accepted as a standalone `.whbackup`)
 

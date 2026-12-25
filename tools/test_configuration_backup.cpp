@@ -111,18 +111,58 @@ void testCrypto(){
 void testCorruptStoreRecovery() {
   fakeNvs::values.clear(); settingsStoreTestReset(); assert(settingsStoreBegin());
   SettingsPreferences mode;mode.begin("web-mode");assert(mode.putUChar("mode",1)==1);
+  ClockConfig config;
+  clockConfigApplyDefaults(config);
+  config.dayBrightness = 64;
+  assert(clockConfigSave(config));
   uint8_t image[SETTINGS_IMAGE_CAPACITY];size_t length;assert(settingsExport(image,sizeof(image),length));
   const unsigned active=(fakeNvs::values.at("clockcfg/settings-v1/commit")[0]&1);
   fakeNvs::values.at("clockcfg/settings-v1/slot"+std::to_string(active))[36]^=1;
   settingsStoreTestReset();assert(!settingsStoreBegin());
   assert(!settingsTransactionBegin()); // Ordinary saves cannot overwrite corrupt storage.
+  assert(mode.putUChar("mode", 2) == 0);
   const auto corrupt=fakeNvs::values;
-  assert(settingsImport(image,length));settingsTransactionAbort();
+
+  const ClockBackgroundOptions background;
+  const char *receiptId = "0123456789abcdef0123456789abcdef";
+  const auto stageRestore = [&] {
+    assert(settingsImport(image, length));
+    assert(mode.begin("web-mode", true) && mode.getUChar("mode") == 1);
+    ClockConfig restored;
+    ClockAppearanceConfig appearance;
+    assert(clockConfigLoad(restored) && restored.dayBrightness == 64);
+    assert(clockAppearanceLoad(appearance));
+    SettingsPreferences preferences;
+    assert(preferences.begin("clock-bg"));
+    assert(preferences.putBytes("options", &background, sizeof(background)) == sizeof(background));
+    assert(clockConfigSave(restored));
+    assert(clockAppearanceSave(appearance));
+    assert(preferences.begin("save-state"));
+    assert(preferences.putString("receipt", receiptId) == strlen(receiptId));
+    assert(fakeNvs::values == corrupt);
+  };
+  stageRestore();
+  settingsTransactionAbort();
   assert(fakeNvs::values==corrupt);assert(!settingsStoreBegin());
-  assert(settingsImport(image,length));mode.begin("web-mode",true);assert(mode.getUChar("mode")==1);
+
+  stageRestore();
+  fakeNvs::fault = fakeNvs::SlotWrite;
+  assert(!settingsTransactionCommit());
+  fakeNvs::fault = fakeNvs::None;
+  assert(fakeNvs::values == corrupt && !settingsStoreBegin());
+
+  stageRestore();
   assert(settingsTransactionCommit());settingsStoreTestReset();assert(settingsStoreBegin());
   mode.begin("web-mode",true);assert(mode.getUChar("mode")==1);
-  puts("PASS: corrupt selected slot blocks ordinary saves but permits validated full restore; abort leaves disk untouched");
+  assert(clockConfigLoad(config) && config.dayBrightness == 64);
+  SettingsPreferences preferences;
+  assert(preferences.begin("clock-bg", true));
+  ClockBackgroundOptions restoredBackground;
+  assert(preferences.getBytes("options", &restoredBackground, sizeof(restoredBackground)) == sizeof(restoredBackground));
+  assert(!memcmp(&restoredBackground, &background, sizeof(background)));
+  assert(preferences.begin("save-state", true));
+  assert(preferences.getString("receipt") == receiptId);
+  puts("PASS: corrupt selected slot blocks ordinary saves but permits staging, committing and reloading a complete restore");
 }
 
 void testCompleteSnapshot() {
@@ -136,11 +176,24 @@ void testCompleteSnapshot() {
   strcpy(source.homeAssistantToken,"synthetic-complete-token");
   strcpy(source.tmepExportKey,"synthetic-tmep-key"); strcpy(source.tmepExportId,"123");
   strcpy(source.forecastTemperatureEntityId,"sensor.forecast_temperature");
+  source.leftValue.custom = false;
+  strcpy(source.leftValue.preset, "auto");
+  source.leftValue.suffix[0] = '\0';
+  source.leftSide.name[0] = '\0';
+  strcpy(source.leftSide.temperatureEntityId, "sensor.outside");
+  strcpy(source.metricA.preset, "auto");
+  source.metricA.suffix[0] = '\0';
+  strcpy(source.metricA.name, "Venkovní čidlo");
   source.clockDisplaySeconds=0;source.radarDisplaySeconds=0;source.forecastDisplaySeconds=37;
   source.metricAColorScale.count=2;
   source.metricAColorScale.points[0]={1.0001f,0xffffff};
   source.metricAColorScale.points[1]={1.0002f,0};
-  ClockAppearanceConfig appearance;assert(appearance.analogBackgroundColor==0x000A14);appearance.analogBackgroundColor=0x234567;appearance.style=CLOCK_STYLE_RETRO_LCD;
+  ClockAppearanceConfig appearance;assert(appearance.analogBackgroundColor==0x000A14);
+  assert(clockAppearanceLoad(appearance) && !appearance.useFahrenheit);
+  appearance.analogBackgroundColor=0x234567;appearance.style=CLOCK_STYLE_RETRO_LCD;
+  // Emulate an older backup with Fahrenheit and no unit-profile record.
+  appearance.unitProfile=WeatherUnitProfile::Legacy;
+  appearance.useFahrenheit=true;
   appearance.retroFixedWeekday=true;
   appearance.retroDateFormat=10;
   appearance.use12HourFormat=true;appearance.retroProgressMin=0.0001234567f;
@@ -164,9 +217,13 @@ void testCompleteSnapshot() {
   assert(!memcmp(&restored.alarms,&source.alarms,sizeof(AlarmSettings)));
   assert(!strcmp(restored.homeAssistantToken,source.homeAssistantToken));
   assert(!strcmp(restored.tmepExportKey,source.tmepExportKey));
+  assert(!strcmp(restored.leftValue.preset, "auto") && !restored.leftValue.custom);
+  assert(restored.leftSide.name[0] == '\0' && !strcmp(restored.leftSide.temperatureEntityId, "sensor.outside"));
+  assert(!strcmp(restored.metricA.preset, "auto") && !strcmp(restored.metricA.name, "Venkovní čidlo"));
   assert(restored.metricAColorScale.points[0].value==source.metricAColorScale.points[0].value);
   ClockAppearanceConfig restoredAppearance;assert(clockAppearanceLoad(restoredAppearance));
   assert(restoredAppearance.use12HourFormat&&restoredAppearance.style==CLOCK_STYLE_RETRO_LCD);
+  assert(restoredAppearance.useFahrenheit && restoredAppearance.unitProfile==WeatherUnitProfile::Legacy);
   assert(restoredAppearance.retroFixedWeekday);
   assert(restoredAppearance.retroDateFormat==10);
   assert(restoredAppearance.retroProgressMin==appearance.retroProgressMin);assert(restoredAppearance.analogBackgroundColor==0x234567);
@@ -175,8 +232,29 @@ void testCompleteSnapshot() {
   settingsStoreTestReset();assert(settingsStoreBegin());assert(clockConfigLoad(restored));
   assert(!memcmp(&restored.alarms,&source.alarms,sizeof(AlarmSettings)));
   assert(!strcmp(restored.homeAssistantToken,source.homeAssistantToken));
+  assert(!strcmp(restored.leftValue.preset, "auto") && restored.leftSide.name[0] == '\0');
+  assert(!strcmp(restored.metricA.preset, "auto") && !strcmp(restored.metricA.name, "Venkovní čidlo"));
   prefs.begin("web-mode",true);assert(prefs.getUChar("mode")==2);
   assert(clockAppearanceLoad(restoredAppearance));assert(restoredAppearance.analogBackgroundColor==0x234567);assert(restoredAppearance.retroFixedWeekday);
+  assert(restoredAppearance.useFahrenheit && restoredAppearance.unitProfile==WeatherUnitProfile::Legacy);
+  restoredAppearance.unitProfile=WeatherUnitProfile::American;
+  assert(clockAppearanceSave(restoredAppearance));
+  assert(settingsExport(snapshot,sizeof(snapshot),snapshotLength));
+  assert(backupEncrypt(snapshot,snapshotLength,"synthetic-password",meta,file,sizeof(file)));
+  restoredAppearance.unitProfile=WeatherUnitProfile::Metric;
+  assert(clockAppearanceSave(restoredAppearance));
+  assert(backupDecrypt(file,strlen(file),"synthetic-password",header,plain,sizeof(plain),size));
+  assert(settingsImport(plain,size));assert(clockAppearanceLoad(restoredAppearance));
+  assert(restoredAppearance.unitProfile==WeatherUnitProfile::American && restoredAppearance.useFahrenheit);
+  assert(restoredAppearance.retroProgressMin==appearance.retroProgressMin);
+  assert(clockConfigLoad(restored));
+  assert(restored.metricAColorScale.points[0].value==source.metricAColorScale.points[0].value);
+  assert(settingsTransactionCommit());
+  restoredAppearance.unitProfile=WeatherUnitProfile::Metric;
+  assert(clockAppearanceSave(restoredAppearance));
+  settingsStoreTestReset();
+  assert(clockAppearanceLoad(restoredAppearance) && !restoredAppearance.useFahrenheit);
+  assert(restoredAppearance.unitProfile==WeatherUnitProfile::Metric);
   assert(restoredAppearance.retroDateFormat==10);
   // A normal color-only save must retain the weekday option and survive reboot.
   restoredAppearance.retroForegroundColor=0x123456;
@@ -222,11 +300,13 @@ void testConfigAllocationFailure() {
   assert(!clockConfigDecodeRecord(record, sizeof(record), config));
   assert(fakeNvs::values == before);
   failPsramAllocation = false;
-  // Failed first allocations remain retryable. Exercise nested load/decode
-  // and repeated saves so their scratch buffers cannot alias one another.
-  assert(clockConfigSave(config));
+  // The first successful load persists the metric profile with the new config.
   ClockConfig restored;
   assert(clockConfigLoad(restored));
+  settingsStoreTestReset();
+  ClockAppearanceConfig appearance;
+  assert(clockAppearanceLoad(appearance) && appearance.unitProfile==WeatherUnitProfile::Metric);
+  // Repeated saves and loads must use independent scratch buffers.
   for (uint8_t brightness : {21, 82, 37}) {
     config.dayBrightness = brightness;
     assert(clockConfigSave(config));

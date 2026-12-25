@@ -250,24 +250,39 @@ bool clockBackgroundRestoreWrite(size_t offset, const uint8_t *data, size_t leng
   file.flush();
   return ok;
 }
-bool clockBackgroundStageRestore(ClockBackgroundOptions next, size_t imageBytes) {
-  if (!clockBackgroundOptionsValid(next) || imageBytes != (next.present ? CLOCK_BACKGROUND_BYTES : 0)) return false;
+ClockBackgroundRestoreResult clockBackgroundStageRestore(size_t imageBytes) {
+  using Result = ClockBackgroundRestoreResult;
+  SettingsPreferences prefs;
+  if (!settingsTransactionActive() || !prefs.begin("clock-bg"))
+    return Result::SettingsWriteFailed;
+
+  ClockBackgroundOptions next;
+  const size_t optionsBytes = prefs.getBytesLength("options");
+  if (optionsBytes == 0) {
+    if (imageBytes != 0) return Result::MissingOptions;
+  } else if (optionsBytes != sizeof(next) ||
+             prefs.getBytes("options", &next, sizeof(next)) != sizeof(next) ||
+             !clockBackgroundOptionsValid(next)) {
+    return Result::InvalidOptions;
+  }
+  if (imageBytes != (next.present ? CLOCK_BACKGROUND_BYTES : 0))
+    return Result::ImageSizeMismatch;
+
   if (next.present) {
     next.slot = 1 - options.slot;
     File file = FFat.open(path(next.slot), FILE_READ);
-    if (!file || file.size() != CLOCK_BACKGROUND_BYTES) return false;
+    if (!file || file.size() != CLOCK_BACKGROUND_BYTES) return Result::ImageReadFailed;
     uint8_t block[512]; uint32_t checksum = 0;
     size_t read = 0;
     while (read < CLOCK_BACKGROUND_BYTES) {
       const size_t count = file.read(block, sizeof(block));
-      if (!count) return false;
+      if (!count) return Result::ImageReadFailed;
       checksum = esp_rom_crc32_le(checksum, block, count); read += count;
     }
-    if (checksum != next.checksum) return false;
+    if (checksum != next.checksum) return Result::ImageChecksumMismatch;
   }
-  SettingsPreferences prefs;
-  return settingsTransactionActive() && prefs.begin("clock-bg") &&
-      prefs.putBytes("options", &next, sizeof(next)) == sizeof(next);
+  return prefs.putBytes("options", &next, sizeof(next)) == sizeof(next)
+      ? Result::Staged : Result::SettingsWriteFailed;
 }
 void clockBackgroundRestoreEnd() { releaseDisplaySoon(); }
 

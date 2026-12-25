@@ -333,6 +333,14 @@ bool clockAppearanceLoad(ClockAppearanceConfig &appearance,
   appearance.retroLeftSource = constrain(preferences.getUChar("retroLeft", 2), 0, 4);
   appearance.retroRightSource = constrain(preferences.getUChar("retroRight", 3), 0, 4);
   appearance.use12HourFormat = preferences.getBool("time12h", false);
+  appearance.useFahrenheit = preferences.getUChar("tempF") == 1;
+  SettingsPreferences config;
+  const bool hasSavedSettings = preferences.getBytesLength(APPEARANCE_STYLE_KEY) ||
+      preferences.getBytesLength("time12h") || preferences.getBytesLength("tempF") ||
+      (config.begin(CONFIG_NAMESPACE, true, CONFIG_PARTITION) && config.getBytesLength(CONFIG_KEY));
+  const auto defaultProfile = hasSavedSettings ? WeatherUnitProfile::Legacy : WeatherUnitProfile::Metric;
+  appearance.unitProfile = static_cast<WeatherUnitProfile>(
+      preferences.getUChar("unitProfile", static_cast<uint8_t>(defaultProfile)));
   appearance.retroWeatherRaster = preferences.getBool("retroWxRaster", true);
   appearance.retroFixedWeekday = preferences.getBool("retroFixedDay", false);
   appearance.retroDateFormat = preferences.getUChar("retroDateFmt", 0);
@@ -410,6 +418,12 @@ bool clockAppearanceSave(const ClockAppearanceConfig &appearance) {
   const bool retroSourcesSaved = preferences.putUChar("retroLeft", constrain(appearance.retroLeftSource, 0, 4)) == sizeof(uint8_t) &&
       preferences.putUChar("retroRight", constrain(appearance.retroRightSource, 0, 4)) == sizeof(uint8_t);
   const bool timeFormatSaved = preferences.putBool("time12h", appearance.use12HourFormat) == sizeof(bool);
+  const bool temperatureUnitSaved = displaysFahrenheit(appearance.unitProfile, appearance.useFahrenheit)
+      ? preferences.putBool("tempF", true) == sizeof(bool)
+      : preferences.getBytesLength("tempF") == 0 || preferences.remove("tempF");
+  const bool unitProfileSaved = appearance.unitProfile == WeatherUnitProfile::Legacy
+      ? preferences.remove("unitProfile")
+      : preferences.putUChar("unitProfile", static_cast<uint8_t>(appearance.unitProfile)) == sizeof(uint8_t);
   const bool retroDateSaved = preferences.putUChar("retroDateFmt", appearance.retroDateFormat <= 13 ? appearance.retroDateFormat : 0) == sizeof(uint8_t);
   const bool retroWeekdaySaved = preferences.putBool("retroFixedDay", appearance.retroFixedWeekday) == sizeof(bool);
   const bool retroWeatherSaved = preferences.putBool("retroWxRaster", appearance.retroWeatherRaster) == sizeof(bool);
@@ -468,7 +482,7 @@ bool clockAppearanceSave(const ClockAppearanceConfig &appearance) {
                           appearance.monochromeWeatherIconColor & 0xFFFFFF) ==
       sizeof(uint32_t);
   preferences.end();
-  const bool ok = backgroundSaved && digitalDividerSaved && retroDateSaved && retroWeekdaySaved && timeFormatSaved && retroWeatherSaved && retroProgressSaved && retroSourcesSaved && retroGhostSaved && styleSaved && toneSaved && handToneSaved && accentColorSaved &&
+  const bool ok = backgroundSaved && digitalDividerSaved && retroDateSaved && retroWeekdaySaved && timeFormatSaved && temperatureUnitSaved && unitProfileSaved && retroWeatherSaved && retroProgressSaved && retroSourcesSaved && retroGhostSaved && styleSaved && toneSaved && handToneSaved && accentColorSaved &&
          accentsSaved && tintedHandsSaved && tintedHighlightsSaved && outlineHandsSaved && monoValuesSaved &&
          valuesAboveSaved && dateFormatSaved && dateColorSaved &&
          weatherColorSaved && transitionSaved && digitsSavedA && digitsSavedB && retroColorsSaved;
@@ -601,7 +615,22 @@ bool clockConfigLoad(ClockConfig &config) {
   const size_t size = preferences.getBytesLength(CONFIG_KEY);
   if (size == 0) {
     clockConfigApplyDefaults(config);
-    return clockConfigSave(config);
+    // Write the metric default alongside the first configuration. A snapshot
+    // from an earlier firmware has no profile key and keeps its native units.
+    SettingsPreferences look;
+    if (!look.begin(APPEARANCE_NAMESPACE, false, CONFIG_PARTITION)) return false;
+    if (look.getBytesLength(APPEARANCE_STYLE_KEY) || look.getBytesLength("tempF") ||
+        look.getBytesLength("time12h") || look.getBytesLength("unitProfile")) return clockConfigSave(config);
+    const bool own = !settingsTransactionActive();
+    if (own && !settingsTransactionBegin()) return false;
+    const bool ok = look.putUChar("unitProfile", static_cast<uint8_t>(WeatherUnitProfile::Metric)) == sizeof(uint8_t) &&
+                    clockConfigSave(config);
+    if (!own) return ok;
+    if (!ok) {
+      settingsTransactionAbort();
+      return false;
+    }
+    return settingsTransactionCommit();
   }
   if (size > sizeof(record) || preferences.getBytes(CONFIG_KEY, &record, sizeof(record)) != size)
     return false;

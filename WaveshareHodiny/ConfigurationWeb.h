@@ -12,6 +12,7 @@ using ConfigurationWebStatusCallback = void (*)(bool active);
 using SunTransitionTimesCallback = void (*)(uint64_t &nextSunriseTimestamp,
                                             uint64_t &nextSunsetTimestamp);
 using HomeAssistantRefreshCallback = bool (*)();
+using HomeAssistantMetricUnitCallback = const char *(*)(size_t slot, WeatherQuantity &quantity);
 using DisplayPowerCallback = void (*)(bool forcedOff);
 using DisplayPowerStatusCallback = bool (*)();
 using RadarRangeStateCallback = void (*)(uint16_t &savedRadiusKm,
@@ -46,7 +47,8 @@ void configurationWebBegin(ClockConfigLoadCallback loadCallback,
                            ClockAppearanceChangeCallback appearancePreviewCallback,
                            ClockAppearanceChangeCallback appearanceSaveCallback,
                            ClockSettingsApplyCallback settingsApplyCallback,
-                           ClockConfigPreviewCallback previewCallback);
+                           ClockConfigPreviewCallback previewCallback,
+                           HomeAssistantMetricUnitCallback metricUnitCallback);
 void configurationWebLoop();
 void configurationWebEnsureActive();
 void configurationWebExtendAvailability();

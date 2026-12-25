@@ -52,6 +52,8 @@ const Key keys[] = {
     {"clock-config", "alarm-enabled", Blob, 4},
     {"clock-config", "alarm-skip", Blob, 4},
     {"clock-config", "alarm-minute", Blob, 4},
+    {"clock-look", "tempF", Byte, 1},
+    {"clock-look", "unitProfile", Byte, 1},
 };
 constexpr const char *ALARM_KEYS[] = {"alarm-enabled", "alarm-skip", "alarm-minute"};
 constexpr size_t KEY_COUNT = sizeof(keys) / sizeof(keys[0]);
@@ -206,7 +208,8 @@ bool bootstrapLegacy() {
 }
 
 size_t writeValue(int id, const void *value, size_t length) {
-  if (!initialized || id < 0) return 0;
+  // An import transaction can stage a replacement even if the selected slot is invalid.
+  if (id < 0 || (!initialized && !transaction)) return 0;
   const bool own = !transaction;
   if (own && !settingsTransactionBegin()) return 0;
   const bool ok = replaceValue(*working, id, value, length);

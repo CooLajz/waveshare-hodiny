@@ -7,6 +7,7 @@ struct BackupJob {
   bool importing = false;
   bool streaming = false;
   bool streamComplete = false;
+  bool imageWriteStarted = false;
   size_t imageBytes = 0;
   size_t transferred = 0;
   uint32_t imageChecksum = 0;
@@ -45,9 +46,15 @@ void backupWorker(void *argument) {
   vTaskDeleteWithCaps(nullptr);
 }
 
+void releaseBackupDisplay(BackupJob &job) {
+  if (!job.imageWriteStarted) return;
+  job.imageWriteStarted = false;
+  clockBackgroundRestoreEnd();
+}
+
 void clearBackupJob() {
   if (!backupJob || !backupJob->done.load(std::memory_order_acquire)) return;
-  if (backupJob->streaming && backupJob->importing) clockBackgroundRestoreEnd();
+  releaseBackupDisplay(*backupJob);
   backupJob->~BackupJob();
   mbedtls_platform_zeroize(backupJob, sizeof(BackupJob));
   free(backupJob);
@@ -73,6 +80,20 @@ bool prepareBackupSnapshot(BackupJob &job) {
   const time_t now = time(nullptr);
   job.metadata.createdAt = now > 1577836800 ? static_cast<uint64_t>(now) : 0;
   return ok;
+}
+
+const __FlashStringHelper *backgroundRestoreError(ClockBackgroundRestoreResult result) {
+  using Result = ClockBackgroundRestoreResult;
+  switch (result) {
+    case Result::MissingOptions: return F("V záloze s obrázkem chybí nastavení pozadí.");
+    case Result::InvalidOptions: return F("Záznam nastavení pozadí v záloze je neplatný.");
+    case Result::ImageSizeMismatch: return F("Přítomnost obrázku neodpovídá nastavení pozadí v záloze.");
+    case Result::ImageReadFailed: return F("Připravený obrázek se nepodařilo přečíst.");
+    case Result::ImageChecksumMismatch: return F("Kontrolní součet připraveného obrázku nesouhlasí.");
+    case Result::SettingsWriteFailed: return F("Nastavení pozadí se nepodařilo připravit k uložení.");
+    case Result::Staged: return nullptr;
+  }
+  return nullptr;
 }
 
 bool validateAndRestoreBackup(BackupJob &job) {
@@ -113,15 +134,11 @@ bool validateAndRestoreBackup(BackupJob &job) {
   if (!valid) {
     settingsTransactionAbort(); job.error = F("Záloha obsahuje neplatné nastavení. Nic nebylo změněno."); return false;
   }
-  SettingsPreferences background;
-  ClockBackgroundOptions restoredBackground;
-  background.begin("clock-bg", true);
-  const size_t backgroundSize = background.getBytesLength("options");
-  const bool hasBackground = backgroundSize == sizeof(restoredBackground) &&
-      background.getBytes("options", &restoredBackground, sizeof(restoredBackground)) == sizeof(restoredBackground);
-  if ((!hasBackground && backgroundSize) || (job.streaming && !hasBackground) ||
-      !clockBackgroundStageRestore(restoredBackground, job.streaming ? job.imageBytes : 0)) {
-    settingsTransactionAbort(); job.error = F("Obrázek v záloze není platný. Nic nebylo změněno."); return false;
+  const auto background = clockBackgroundStageRestore(job.streaming ? job.imageBytes : 0);
+  if (background != ClockBackgroundRestoreResult::Staged) {
+    settingsTransactionAbort();
+    job.error = backgroundRestoreError(background);
+    return false;
   }
   // Store the migrated record, all defaults and receipt in the SAME commit.
   const bool staged = clockConfigSave(config) && clockAppearanceSave(appearance) &&
@@ -152,7 +169,7 @@ void finishBackupJob() {
   }
   mbedtls_platform_zeroize(backupJob->plain, sizeof(backupJob->plain));
   if (backupJob->importing) mbedtls_platform_zeroize(backupJob->file, sizeof(backupJob->file));
-  if (backupJob->streaming && backupJob->importing && !backupJob->success) clockBackgroundRestoreEnd();
+  if (!backupJob->success) releaseBackupDisplay(*backupJob);
   backupJob->finished = true;
   backupJob->touchedAt = millis();
 }
@@ -273,7 +290,10 @@ void handleBackupPart() {
   if (ok && !job->importing && count) job->imageChecksum = esp_rom_crc32_le(job->imageChecksum, input, count);
   if (ok && last && !job->importing && job->imageBytes) ok = job->imageChecksum == clockBackgroundOptions().checksum;
   if (ok && count) ok = backupStreamUpdate(job->stream, input, count, output);
-  if (ok && job->importing && count) ok = clockBackgroundRestoreWrite(job->transferred, output, count);
+  if (ok && job->importing && count) {
+    job->imageWriteStarted = true;
+    ok = clockBackgroundRestoreWrite(job->transferred, output, count);
+  }
   if (ok && last) {
     ok = backupStreamFinish(job->stream, tag);
     if (job->importing) {
@@ -304,8 +324,11 @@ void handleBackupPart() {
 }
 void handleBackupCancel() {
   if (!requireConfigurationAccess()) return;
-  if (backupRestartAt) { sendError(409, F("Obnova je již uložená.")); return; }
-  if (backupJob && server.arg("id") == backupJob->id) {
+  const String id = server.arg("id");
+  if (backupRestartAt || (id.length() == 32 && id == lastSaveConfirmationId)) {
+    sendError(409, F("Obnova je již uložená.")); return;
+  }
+  if (backupJob && id == backupJob->id) {
     if (!backupJob->done.load(std::memory_order_acquire)) {
       sendError(409, F("Zálohování nebo obnova právě probíhá.")); return;
     }

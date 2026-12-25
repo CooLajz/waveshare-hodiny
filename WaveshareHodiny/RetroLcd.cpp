@@ -422,7 +422,7 @@ void retroLcdUpdate(const ClockValues &values,const ClockMetricConfig &a,
     invalidate(160,440,170,24);
   }
   const ClockMetricConfig *configs[]={&a,&b};
-  const float numbersIn[]={values.metricAValue,values.metricBValue};
+  const float numbersIn[]={values.metrics[CLOCK_METRIC_A].value, values.metrics[CLOCK_METRIC_B].value};
   bool changed=false;
   for(int i=0;i<2;++i) {
     char formatted[32];

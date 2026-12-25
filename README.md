@@ -272,6 +272,19 @@ Digitální a Retro LCD ciferník podporují společnou volbu 24/12 hodin s AM/P
 nezávislou na jazyku; výchozí je 24 hodin. Volba úvodní nuly je také společná;
 LCD při jejím vypnutí zachovává podkres první číslice.
 
+V části **Displej → Vzhled displeje → Jednotky počasí** můžete zvolit
+**Metrické** (°C, km/h, hPa, mm srážek a cm sněhu) nebo **Americké (US)**
+(°F, mph, inHg a palce). Profil platí pro ciferníky i předpověď. Open-Meteo
+poskytuje metrická data, u Home Assistantu a TMEP se při převodu vychází
+z jednotky čidla. Vlhkost v procentech, směr větru a UV index se zobrazují
+ve své jednotce.
+
+U Home Assistantu má přednost ručně zvolený **Typ**. S volbou **Auto** hodiny
+určí typ a jednotku z údajů entity. Název i desetinná místa můžete nastavit.
+Pokud název necháte prázdný, zobrazí se název entity z Home Assistantu.
+Nové instalace používají metrický profil. Starší nastavení a zálohy používají
+dosavadní jednotky, dokud nezvolíte jeden z profilů.
+
 Retro LCD nabízí přepínač **Pevné pozice dne** (výchozí vypnuto): sedm pozic
 v češtině a devět v angličtině, s pohaslými znaky kolem kratších názvů.
 Vypnutí vrací přesně centrovaný název bez okolních pozic.
@@ -312,7 +325,7 @@ ciferníku a pozadí společně; opakované uložení stejného pozadí nevyvol�
 
 Volba **Pouze hodiny**, dostupná pouze u analogu v nastavení pozadí, skryje ikony, datum, dělicí čáry a všechny hodnoty. Sběr dat pokračuje; skryté animace počasí jsou pozastavené. Vypnutí pozadí vrátí běžné zobrazení. Volba je součástí nastavení i zálohy.
 
-Barvu podkladu analogu lze změnit ve **Vzhledu hodin → Barva podkladu**. Použije se bez obrázku; výchozí `#000A14` zachovává původní namodralý vzhled. Červený noční režim si ponechává svůj podklad.
+Barvu podkladu analogu můžete upravit v části **Vzhled displeje → Barva podkladu**. Použije se bez obrázku. Výchozí `#000A14` zachovává původní namodralý vzhled. Červený noční režim si ponechává svůj podklad.
 
 V červeném nočním režimu se obrázek automaticky skryje a po jeho skončení
 se obnoví. Přepínač **Použít pozadí** umožňuje obrázek skrýt bez smazání.
@@ -442,6 +455,10 @@ Každá měřená hodnota může mít až deset dvojic **hodnota → barva**. Fi
 mezi sousedními body plynule interpoluje, takže změna barvy na displeji není
 omezena jen na několik tvrdých stavů. Škály jsou nezávislé: například VOC může
 používat jiné hranice než CO₂.
+
+Prahy barev i minimum a maximum ukazatele Retro LCD zadáváte ve zvolených
+jednotkách. Přepnutí profilu zachová stejné hranice. U nově nastaveného čidla
+Home Assistantu se převod zpřístupní po načtení jeho jednotky.
 
 <p align="center">
   <img src="screenshots/web-color-scales.png" alt="Nastavení barevných prahů VOC" width="49%">

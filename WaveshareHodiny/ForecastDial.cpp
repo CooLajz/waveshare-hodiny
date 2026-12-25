@@ -22,6 +22,7 @@ ForecastFanKey renderedFanKey{};
 bool fanInitialized = false;
 ForecastFanBuild fanBuild;
 float currentTemperature = NAN;
+TemperatureUnit displayTemperatureUnit = TemperatureUnit::Celsius;
 constexpr int CENTER_RADIUS = 108;
 constexpr int OUTER_RING_RADIUS = 218;
 constexpr int OUTER_RING_WIDTH = 2;
@@ -36,12 +37,22 @@ void applyCenterColors() {
     lv_obj_set_style_img_recolor_opa(icon, red ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   }
 }
-void setCenterTemperatureText(const char *value) {
+void updateCenterTemperature() {
+  const float temperature = convertTemperature(
+      currentTemperature, TemperatureUnit::Celsius, displayTemperatureUnit);
+  char value[24];
+  if (std::isfinite(temperature))
+    snprintf(value, sizeof(value), "%.1f", std::fabs(temperature) < 0.05f ? 0.0 : temperature);
+  else
+    snprintf(value, sizeof(value), "--");
+  const char *unit = temperatureUnitSymbol(displayTemperatureUnit);
   lv_label_set_text(temperatureLabel, value);
   lv_label_set_text(temperatureShadow, value);
+  lv_label_set_text(temperatureUnit, unit);
+  lv_label_set_text(temperatureUnitShadow, unit);
   lv_point_t numberSize, unitSize;
   lv_txt_get_size(&numberSize, value, &lv_font_montserrat_48, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
-  lv_txt_get_size(&unitSize, "°C", &lv_font_montserrat_24, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+  lv_txt_get_size(&unitSize, unit, &lv_font_montserrat_24, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
   const int x = 240 - (numberSize.x + 4 + unitSize.x) / 2;
   const int y = 252;
   lv_obj_set_pos(temperatureShadow, x + 2, y + 2);
@@ -270,8 +281,13 @@ void draw(lv_event_t *event) {
     const float angle = (hour.tm_hour % 12) * 30;
     const ForecastHour *value = timeValid ? forecastHourAt(data, stamp) : nullptr;
     char label[24];
-    if (value) snprintf(label, sizeof(label), "%.0f°", std::fabs(value->temperature) < 0.5f ? 0.0 : value->temperature);
-    else snprintf(label, sizeof(label), "--");
+    if (value) {
+      const float temperature = convertTemperature(
+          value->temperature, TemperatureUnit::Celsius, displayTemperatureUnit);
+      snprintf(label, sizeof(label), "%.0f°", std::fabs(temperature) < 0.5f ? 0.0 : temperature);
+    } else {
+      snprintf(label, sizeof(label), "--");
+    }
     const lv_point_t hourPoint = point(center, angle, 216);
     lv_area_t hourBounds = {static_cast<lv_coord_t>(hourPoint.x - 22),
                            static_cast<lv_coord_t>(hourPoint.y - 22),
@@ -291,8 +307,10 @@ void draw(lv_event_t *event) {
     hourCircle.bg_color = temperatureBackground(value ? value->temperature : NAN, 128);
     lv_draw_rect(ctx, &hourCircle, &hourBounds);
     const lv_point_t temperatureShadowPoint = {static_cast<lv_coord_t>(hourPoint.x + 2), static_cast<lv_coord_t>(hourPoint.y + 2)};
-    text(ctx, temperatureShadowPoint, label, &clock_czech_20, lv_color_black(), 44);
-    text(ctx, hourPoint, label, &clock_czech_20, fg, 44);
+    const lv_font_t *font = lv_txt_get_width(label, strlen(label), &clock_czech_20, 0, LV_TEXT_FLAG_NONE) > 42
+        ? &clock_czech_16 : &clock_czech_20;
+    text(ctx, temperatureShadowPoint, label, font, lv_color_black(), 44);
+    text(ctx, hourPoint, label, font, fg, 44);
     if (value) {
       const lv_img_dsc_t *icon = openWeatherIconForCode(value->weatherCode, value->isDay);
       if (icon) {
@@ -358,12 +376,10 @@ lv_obj_t *forecastDialCreate(lv_obj_t *parent) {
   temperatureUnitShadow = lv_label_create(dial);
   lv_obj_set_style_text_font(temperatureUnitShadow, &lv_font_montserrat_24, 0);
   lv_obj_set_style_text_color(temperatureUnitShadow, lv_color_black(), 0);
-  lv_label_set_text(temperatureUnitShadow, "°C");
   temperatureLabel = lv_label_create(dial);
   lv_obj_set_style_text_font(temperatureLabel, &lv_font_montserrat_48, 0);
   temperatureUnit = lv_label_create(dial);
   lv_obj_set_style_text_font(temperatureUnit, &lv_font_montserrat_24, 0);
-  lv_label_set_text(temperatureUnit, "°C");
   centerTimeShadow = lv_label_create(dial);
   lv_obj_set_style_text_font(centerTimeShadow, &clock_czech_20, 0);
   lv_obj_set_style_text_color(centerTimeShadow, lv_color_black(), 0);
@@ -373,7 +389,7 @@ lv_obj_t *forecastDialCreate(lv_obj_t *parent) {
   lv_obj_set_style_text_font(centerTime, &clock_czech_20, 0);
   lv_label_set_text(centerTime, "--:--");
   lv_obj_align(centerTime, LV_ALIGN_CENTER, 0, 78);
-  setCenterTemperatureText("--");
+  updateCenterTemperature();
   applyCenterColors();
   return dial;
 }
@@ -415,11 +431,21 @@ void forecastDialUpdate(bool redNight) {
   }
 }
 
+void forecastDialSetTemperatureUnit(TemperatureUnit unit) {
+  if (displayTemperatureUnit == unit) return;
+  displayTemperatureUnit = unit;
+  if (dial) {
+    updateCenterTemperature();
+    lv_obj_invalidate(dial);
+  }
+}
+
 void forecastDialSetWeather(int code, bool isDay, float temperature, bool animate) {
   if (!dial) return;
   if ((std::isfinite(temperature) != std::isfinite(currentTemperature)) ||
       (std::isfinite(temperature) && temperature != currentTemperature)) {
     currentTemperature = temperature;
+    updateCenterTemperature();
     lv_obj_invalidate(dial);
   }
   const lv_img_dsc_t *icon = openWeatherIconForCode(code, isDay);
@@ -433,10 +459,6 @@ void forecastDialSetWeather(int code, bool isDay, float temperature, bool animat
     if (animationShown && !lv_obj_has_flag(dial, LV_OBJ_FLAG_HIDDEN)) lv_timer_resume(reinterpret_cast<lv_gif_t *>(currentAnimation)->timer);
     else lv_timer_pause(reinterpret_cast<lv_gif_t *>(currentAnimation)->timer);
   }
-  char value[24];
-  if (std::isfinite(temperature)) snprintf(value, sizeof(value), "%.1f", std::fabs(temperature) < 0.05f ? 0.0 : temperature);
-  else snprintf(value, sizeof(value), "--");
-  setCenterTemperatureText(value);
 }
 void forecastDialSetAnimation(const lv_img_dsc_t *source) {
   if (!currentAnimation) return;

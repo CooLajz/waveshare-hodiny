@@ -67,6 +67,7 @@ SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 namespace {
 ClockValues sampleValues;
 ClockConfig runtimeConfig;
+uint32_t homeAssistantMetricRevision = 1;
 ClockConfig persistedConfig;
 ConfigPsramBuffer<ClockConfig> configSaveStorage;
 ConfigPsramBuffer<ClockConfig> dashboardConfigStorage;
@@ -158,18 +159,43 @@ const char *ENGLISH_MONTHS[] = {
 
 void applyDevelopmentDefaults(ClockConfig &config);
 
-ClockConfig runtimeConfigSnapshot() {
+ClockConfig runtimeConfigSnapshot(uint32_t *metricRevision = nullptr) {
   ClockConfig config;
   // A single named return allows construction in the caller's destination.
   // Returning runtimeConfig in a separate branch forced another ~3 KiB copy.
   if (runtimeConfigMutex == nullptr) {
     config = runtimeConfig;
+    if (metricRevision) *metricRevision = homeAssistantMetricRevision;
   } else {
     xSemaphoreTake(runtimeConfigMutex, portMAX_DELAY);
     config = runtimeConfig;
+    if (metricRevision) *metricRevision = homeAssistantMetricRevision;
     xSemaphoreGive(runtimeConfigMutex);
   }
   return config;
+}
+
+// Volá se pod zámkem konfigurace. Starší odpověď HA nesmí určit jednotku nového čidla.
+void setRuntimeConfig(const ClockConfig &config) {
+  if (runtimeConfig.dataSource != config.dataSource ||
+      strcmp(runtimeConfig.homeAssistantUrl, config.homeAssistantUrl) ||
+      strcmp(runtimeConfig.homeAssistantToken, config.homeAssistantToken) ||
+      strcmp(runtimeConfig.leftSide.temperatureEntityId, config.leftSide.temperatureEntityId) ||
+      strcmp(runtimeConfig.rightSide.temperatureEntityId, config.rightSide.temperatureEntityId) ||
+      strcmp(runtimeConfig.metricA.entityId, config.metricA.entityId) ||
+      strcmp(runtimeConfig.metricB.entityId, config.metricB.entityId)) {
+    ++homeAssistantMetricRevision;
+  }
+  runtimeConfig = config;
+  applyDevelopmentDefaults(runtimeConfig);
+}
+
+const char *homeAssistantMetricUnitForWeb(size_t slot, WeatherQuantity &quantity) {
+  if (sampleValues.homeAssistantMetricRevision != homeAssistantMetricRevision) return nullptr;
+  const ClockMetricReading &reading = sampleValues.metrics[slot];
+  if (!std::isfinite(reading.value) && !reading.sourceUnit[0]) return nullptr;
+  quantity = reading.quantity;
+  return reading.sourceUnit;
 }
 
 bool runtimeRadarAvailable() {
@@ -227,8 +253,7 @@ bool saveRuntimeConfig(const ClockConfig &config, bool tokenWasSubmitted) {
   radarRadiusApplyPending = false;
   xSemaphoreTake(runtimeConfigMutex, portMAX_DELAY);
   persistedConfig = configSaveBuffer;
-  runtimeConfig = configSaveBuffer;
-  applyDevelopmentDefaults(runtimeConfig);
+  setRuntimeConfig(configSaveBuffer);
   xSemaphoreGive(runtimeConfigMutex);
   runtimeConfigurationApplyPending = true;
   runtimeConfigurationApplyAt = millis() + 250;
@@ -260,6 +285,8 @@ bool previewClockAppearanceFromWeb(const ClockAppearanceConfig &appearance) {
   activeAppearance.monochromeWeatherIconColor &= 0xFFFFFF;
   if (activeAppearance.style != CLOCK_STYLE_FORECAST)
     clockPageAppearance = activeAppearance;
+  clockPageAppearance.unitProfile = activeAppearance.unitProfile;
+  clockPageAppearance.useFahrenheit = activeAppearance.useFahrenheit;
   pendingAppearance = activeAppearance;
   clockAppearanceApplyPending = true;
   return true;
@@ -311,8 +338,7 @@ void applyCommittedSettingsFromWeb() {
   applySavedClockAppearance();
   xSemaphoreTake(runtimeConfigMutex, portMAX_DELAY);
   persistedConfig = saved;
-  runtimeConfig = saved;
-  applyDevelopmentDefaults(runtimeConfig);
+  setRuntimeConfig(saved);
   xSemaphoreGive(runtimeConfigMutex);
   radarRadiusApplyPending = false;
   runtimeConfigurationApplyPending = true;
@@ -1216,7 +1242,7 @@ bool fetchOpenMeteo(const ClockConfig &config, ClockValues &values) {
   url += String(config.openMeteoLatitude, 5);
   url += F("&longitude=");
   url += String(config.openMeteoLongitude, 5);
-  url += F("&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index&daily=sunrise,sunset&timeformat=unixtime&timezone=auto&forecast_days=1");
+  url += F("&current=temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,rain,showers,snowfall,weather_code,cloud_cover,pressure_msl,surface_pressure,wind_speed_10m,wind_direction_10m,wind_gusts_10m,uv_index&daily=sunrise,sunset&temperature_unit=celsius&wind_speed_unit=kmh&precipitation_unit=mm&timeformat=unixtime&timezone=auto&forecast_days=1");
   WiFiClientSecure client;
   client.setCACert(FIRMWARE_RELEASE_ROOT_CA);
   HTTPClient http;
@@ -1258,17 +1284,15 @@ bool fetchOpenMeteo(const ClockConfig &config, ClockValues &values) {
       values.sunStateAvailable = true;
     }
   }
-  float *destinations[] = {&values.leftTemperatureC, &values.rightTemperatureC,
-                           &values.metricAValue, &values.metricBValue};
-  for (size_t index = 0; index < 4; ++index) {
+  for (size_t index = 0; index < CLOCK_METRIC_COUNT; ++index) {
     if (config.tmepSlots[index].enabled) continue;
-    if (extractJsonNumberField(payload, config.openMeteoSlots[index].value,
-                               number)) {
-      *destinations[index] = static_cast<float>(number);
-    } else {
-      *destinations[index] = NAN;
-      ok = false;
-    }
+    const char *field = config.openMeteoSlots[index].value;
+    const bool available = extractJsonNumberField(payload, field, number);
+    const auto &unit = openMeteoMetricUnit(field);
+    auto &reading = values.metrics[index];
+    reading = {available ? static_cast<float>(number) : NAN, unit.quantity};
+    clockConfigCopy(reading.sourceUnit, sizeof(reading.sourceUnit), unit.symbol);
+    ok = ok && available;
   }
   values.homeAssistantOnline = false;
   networkDiagnosticsSetDetail(NetworkDiagnosticKind::OpenMeteoRuntime,
@@ -1294,22 +1318,18 @@ struct TmepValuesContext {
 void applyTmepValues(const TmepCatalog &catalog, void *rawContext) {
   TmepValuesContext &context =
       *static_cast<TmepValuesContext *>(rawContext);
-  float *destinations[] = {&context.values.leftTemperatureC,
-                           &context.values.rightTemperatureC,
-                           &context.values.metricAValue,
-                           &context.values.metricBValue};
-  for (size_t index = 0; index < 4; ++index) {
+  for (size_t index = 0; index < CLOCK_METRIC_COUNT; ++index) {
     const ClockTmepSlotConfig &slot = context.config.tmepSlots[index];
     if (!slot.enabled) continue;
     const TmepSensor *sensor = tmepFindSensor(catalog, slot.sensorId);
     const TmepValue *value =
         sensor == nullptr ? nullptr : tmepFindValue(*sensor, slot.field);
-    if (value == nullptr || !value->available) {
-      *destinations[index] = NAN;
-      context.complete = false;
-      continue;
-    }
-    *destinations[index] = value->value;
+    const bool available = value != nullptr && value->available;
+    const char *unit = value != nullptr && value->unit[0] ? value->unit : slot.unit;
+    auto &reading = context.values.metrics[index];
+    reading = {available ? value->value : NAN, automaticWeatherQuantity(unit)};
+    clockConfigCopy(reading.sourceUnit, sizeof(reading.sourceUnit), unit);
+    context.complete = context.complete && available;
   }
 }
 
@@ -1331,32 +1351,10 @@ bool fetchTmepValues(const ClockConfig &config, ClockValues &values) {
   return context.complete;
 }
 
-bool applyHomeAssistantState(const ClockConfig &config, const String &entityId,
-                             const String &state, ClockValues &values) {
-  float number;
-  if (entityId == config.weatherEntityId) {
-    values.weatherCode = weatherCodeForState(state);
-  } else if (entityId == config.leftSide.temperatureEntityId &&
-             stateAsFloat(state, number)) {
-    values.leftTemperatureC = number;
-  } else if (entityId == config.rightSide.temperatureEntityId &&
-             stateAsFloat(state, number)) {
-    values.rightTemperatureC = number;
-  } else if (entityId == config.metricA.entityId && stateAsFloat(state, number)) {
-    values.metricAValue = number;
-  } else if (entityId == config.metricB.entityId && stateAsFloat(state, number)) {
-    values.metricBValue = number;
-  } else if (entityId == config.sunEntityId &&
-             (state == "above_horizon" || state == "below_horizon")) {
-    values.weatherIsDay = state == "above_horizon";
-    values.sunStateAvailable = true;
-  } else if (entityId == config.dayNightLightEntityId &&
-             (state == "on" || state == "off")) {
-    values.dayNightLightOn = state == "on";
-    values.dayNightLightStateAvailable = true;
-  } else {
-    return false;
-  }
+bool applyDayNightLightState(const String &state, ClockValues &values) {
+  if (state != "on" && state != "off") return false;
+  values.dayNightLightOn = state == "on";
+  values.dayNightLightStateAvailable = true;
   return true;
 }
 
@@ -1497,6 +1495,9 @@ bool applySunState(const ClockConfig &config, const String &payload,
 bool fetchHomeAssistantStates(NetworkClient &client, const ClockConfig &config,
                               ClockValues &values) {
   networkDiagnosticsBegin(NetworkDiagnosticKind::HomeAssistantRuntime);
+  constexpr size_t firstMetric = 1;
+  constexpr size_t sun = firstMetric + CLOCK_METRIC_COUNT;
+  constexpr size_t dayNightLight = sun + 1;
   const char *entityIds[] = {
       config.weatherEntityId,
       config.leftSide.temperatureEntityId,
@@ -1514,7 +1515,7 @@ bool fetchHomeAssistantStates(NetworkClient &client, const ClockConfig &config,
   int lastStatus = 0;
   values.forecastWeather = ForecastHour{};
   values.forecastTemperatureOverrideC = NAN;
-  for (size_t index = 0; index < 8; ++index) {
+  for (size_t index = 0; index < sizeof(entityIds) / sizeof(entityIds[0]); ++index) {
     if (entityIds[index][0] == '\0') continue;
     ++configuredCount;
     String payload;
@@ -1525,20 +1526,39 @@ bool fetchHomeAssistantStates(NetworkClient &client, const ClockConfig &config,
     String state;
     if (!extractJsonStringField(payload, "state", state)) continue;
     bool applied = false;
-    if (index == 5) {
-      applied = applySunState(config, payload, state, values);
-    } else {
-      applied = applyHomeAssistantState(config, entityIds[index], state, values);
-    }
-    if (index == 7) {
-      values.forecastTemperatureOverrideC = forecastEntityTemperature(payload.c_str(), true);
-      applied = std::isfinite(values.forecastTemperatureOverrideC);
-    }
     if (index == 0) {
+      values.weatherCode = weatherCodeForState(state);
       values.weatherTemperatureC = forecastEntityTemperature(payload.c_str(), false);
       values.forecastWeather.temperature = values.weatherTemperatureC;
       values.forecastWeather.weatherCode = values.weatherCode;
-      values.forecastWeather.valid = applied && values.weatherCode >= 0;
+      values.forecastWeather.valid = values.weatherCode >= 0;
+      applied = true;
+    } else if (index < sun) {
+      const size_t slot = index - firstMetric;
+      ClockMetricReading reading;
+      reading.quantity = readHomeAssistantMetricLabels(
+          payload.c_str(), reading.entityName, sizeof(reading.entityName),
+          reading.sourceUnit, sizeof(reading.sourceUnit));
+      if (stateAsFloat(state, reading.value)) {
+        values.metrics[slot] = reading;
+        applied = true;
+      } else {
+        ClockMetricReading &cached = values.metrics[slot];
+        if (reading.entityName[0])
+          clockConfigCopy(cached.entityName, sizeof(cached.entityName), reading.entityName);
+        if (reading.sourceUnit[0]) {
+          if (strcmp(reading.sourceUnit, cached.sourceUnit) != 0) cached.value = NAN;
+          cached.quantity = reading.quantity;
+          clockConfigCopy(cached.sourceUnit, sizeof(cached.sourceUnit), reading.sourceUnit);
+        }
+      }
+    } else if (index == sun) {
+      applied = applySunState(config, payload, state, values);
+    } else if (index == dayNightLight) {
+      applied = applyDayNightLightState(state, values);
+    } else {
+      values.forecastTemperatureOverrideC = forecastEntityTemperature(payload.c_str(), true);
+      applied = std::isfinite(values.forecastTemperatureOverrideC);
     }
     if (applied) ++successfulCount;
   }
@@ -1593,8 +1613,7 @@ bool fetchDayNightStates(NetworkClient &client, const ClockConfig &config,
                                 status)) {
     String state;
     if (extractJsonStringField(payload, "state", state)) {
-      lightUpdated = applyHomeAssistantState(
-          config, config.dayNightLightEntityId, state, values);
+      lightUpdated = applyDayNightLightState(state, values);
     }
   }
   return sunUpdated || lightUpdated;
@@ -1725,7 +1744,8 @@ void homeAssistantTask(void *) {
   unsigned long nextTimezoneResolveAt = 0;
   float timezoneLatitude = 1000, timezoneLongitude = 1000;
   for (;;) {
-    const ClockConfig config = runtimeConfigSnapshot();
+    uint32_t metricRevision;
+    const ClockConfig config = runtimeConfigSnapshot(&metricRevision);
     hourlyForecastRefresh(config);
     ClockValues values = lastAvailableValues;
     if (WiFi.status() != WL_CONNECTED) {
@@ -1751,6 +1771,10 @@ void homeAssistantTask(void *) {
     }
 
     if (config.dataSource == CLOCK_DATA_SOURCE_OPEN_METEO) {
+      if (values.homeAssistantMetricRevision != 0) {
+        for (auto &metric : values.metrics) metric = {};
+        values.homeAssistantMetricRevision = 0;
+      }
       const auto deadlineReached = [](unsigned long now,
                                       unsigned long deadline) {
         return deadline == 0 || static_cast<long>(now - deadline) >= 0;
@@ -1777,7 +1801,7 @@ void homeAssistantTask(void *) {
         tmepCatalogPrimed = responded;
         nextTmepRefreshAt =
             millis() + (responded ? TMEP_REFRESH_MS : EXTERNAL_DATA_RETRY_MS);
-        valuesUpdated = tmepEnabled;
+        valuesUpdated = valuesUpdated || tmepEnabled;
       } else if (!tmepConfigured) {
         nextTmepRefreshAt = 0;
         tmepCatalogPrimed = false;
@@ -1819,6 +1843,10 @@ void homeAssistantTask(void *) {
       continue;
     }
 
+    if (values.homeAssistantMetricRevision != metricRevision) {
+      for (auto &metric : values.metrics) metric = {};
+      values.homeAssistantMetricRevision = metricRevision;
+    }
     const bool apiResponded = fetchHomeAssistantStates(config, values);
     values.homeAssistantOnline = apiResponded;
     if (apiResponded) {
@@ -1861,6 +1889,8 @@ void applyPendingHomeAssistantValues() {
   values = pendingHomeAssistantValues;
   homeAssistantUpdatePending = false;
   portEXIT_CRITICAL(&homeAssistantValuesMux);
+  if (values.homeAssistantMetricRevision != 0 &&
+      values.homeAssistantMetricRevision != homeAssistantMetricRevision) return;
 #if !FIRMWARE_RELEASE
   if (forceNightTestActive) {
     values.weatherIsDay = false;
@@ -1959,7 +1989,7 @@ void setup() {
                         previewRadarRangeFromWeb, loadClockAppearanceForWeb,
                         previewClockAppearanceFromWeb,
                         saveClockAppearanceFromWeb, applyCommittedSettingsFromWeb,
-                        previewDigitalAppearanceFromWeb);
+                        previewDigitalAppearanceFromWeb, homeAssistantMetricUnitForWeb);
   clockDashboardSetWebMode(configurationWebMode());
 
   const esp_task_wdt_config_t watchdogConfig = {
