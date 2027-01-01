@@ -57,11 +57,11 @@ const translations = {
   "Připojte hodiny": "Connect the clock", "Použijte jeden z USB-C konektorů a datový kabel.": "Use either USB-C connector and a data cable.",
   "Spusťte instalaci": "Start installation", "Prohlížeč Vás požádá o výběr sériového portu.": "Your browser will ask you to select a serial port.",
   "Nastavte Wi-Fi": "Configure Wi-Fi", "Po instalaci zadejte síť přes Improv Serial.": "After installation, enter the network using Improv Serial.",
-  "Veřejný stabilní firmware": "Public stable firmware", "Zjišťuji dostupnost…": "Checking availability…", "Připojit zařízení": "Connect device",
+  "Veřejný stabilní firmware": "Public stable firmware", "Připojit zařízení": "Connect device",
   "Vyberte verzi firmware": "Select firmware version", "Načítám dostupné verze…": "Loading available versions…",
   "Tento prohlížeč nepodporuje Web Serial. Otevřete stránku v desktopovém Chromu nebo Edge.": "This browser does not support Web Serial. Open this page in desktop Chrome or Edge.",
   "Přístup k sériovému portu není povolený. Otevřete stránku přes zabezpečené HTTPS.": "Serial port access is not allowed. Open this page over secure HTTPS.",
-  "Instalátor se připravuje.": "Preparing the installer.", "Pozor:": "Warning:",
+  "Pozor:": "Warning:",
   "Instalujete starší verzi.": "You are installing an older version.",
   "Konfigurace vytvořená novějším firmwarem nemusí být se starší verzí plně kompatibilní. Pokud zařízení po návratu nefunguje správně, může být nutná čistá instalace se smazáním uživatelských dat.": "Configuration created by newer firmware may not be fully compatible with an older version. If the device does not work correctly after reverting, a clean installation that erases user data may be required.",
   "první čistá instalace může vymazat uložená data zařízení. Aktualizace stejného layoutu je nabídnuta bez mazání.": "a first clean installation may erase stored device data. An update using the same layout is offered without erasing it.",
@@ -79,26 +79,47 @@ const translations = {
 };
 
 const messages = {
-  cs: { version: (version) => `Verze ${version}`, ready: "Firmware je připravený k instalaci.", unavailable: "Firmware zatím nebyl veřejně vydán", waiting: "Stránka je připravená. Instalaci zpřístupní první stabilní GitHub release.", log: "Instalátor není aktivní:", description: "Waveshare Hodiny – chytré hodiny pro Waveshare ESP32-S3-Touch-LCD-2.1 a 2.8C. Jeden firmware s automatickým rozpoznáním desky, počasím, senzory a meteoradarem." },
-  en: { version: (version) => `Version ${version}`, ready: "The firmware is ready to install.", unavailable: "The firmware has not been released publicly yet", waiting: "The page is ready. Installation will become available with the first stable GitHub release.", log: "Installer is not active:", description: "Waveshare Hodiny – a smart clock for Waveshare ESP32-S3-Touch-LCD-2.1 and 2.8C. One firmware with automatic board detection, weather, sensors and precipitation radar." },
+  cs: {
+    version: (version) => `Verze ${version}`,
+    checking: "Zjišťuji dostupnost…",
+    loading: "Instalátor se připravuje.",
+    error: "Instalační soubory se nepodařilo ověřit. Zvolte jinou verzi nebo obnovte stránku.",
+    ready: "Firmware je připravený k instalaci.",
+    unavailable: "Firmware zatím nebyl veřejně vydán",
+    waiting: "Stránka je připravená. Instalaci zpřístupní první stabilní GitHub release.",
+    log: "Instalátor není aktivní:",
+    description: "Waveshare Hodiny – chytré hodiny pro Waveshare ESP32-S3-Touch-LCD-2.1 a 2.8C. Jeden firmware s automatickým rozpoznáním desky, počasím, senzory a meteoradarem.",
+  },
+  en: {
+    version: (version) => `Version ${version}`,
+    checking: "Checking availability…",
+    loading: "Preparing the installer.",
+    error: "Unable to verify the installation files. Select another version or reload the page.",
+    ready: "The firmware is ready to install.",
+    unavailable: "The firmware has not been released publicly yet",
+    waiting: "The page is ready. Installation will become available with the first stable GitHub release.",
+    log: "Installer is not active:",
+    description: "Waveshare Hodiny – a smart clock for Waveshare ESP32-S3-Touch-LCD-2.1 and 2.8C. One firmware with automatic board detection, weather, sensors and precipitation radar.",
+  },
 };
 
 const originalText = new WeakMap();
 const originalAttributes = new WeakMap();
 let currentLanguage = "cs";
-let installerVersion = "";
-let installerAvailable = false;
+let installerState = "loading";
+let installerRequestId = 0;
 let latestInstallerVersion = "";
 let installerReleases = [];
 
 const translatedText = (source, language) => language === "en" ? translations[source] || source : source;
 
 function updateInstallerText() {
-  const versionLabel = document.querySelector("#firmware-version");
-  const statusLabel = document.querySelector("#installer-status");
-  if (!versionLabel || !statusLabel) return;
-  versionLabel.textContent = installerAvailable ? messages[currentLanguage].version(installerVersion) : messages[currentLanguage].unavailable;
-  statusLabel.textContent = installerAvailable ? messages[currentLanguage].ready : messages[currentLanguage].waiting;
+  const text = messages[currentLanguage];
+  const catalogLabel = installerState === "waiting" ? text.unavailable : text.checking;
+  versionLabel.textContent = installerReleases.length ? text.version(firmwareSelect.value) : catalogLabel;
+  statusLabel.textContent = text[installerState];
+  statusLabel.classList.toggle("error", installerState === "error" || installerState === "waiting");
+  downgradeWarning.hidden = installerState !== "ready" || firmwareSelect.value === latestInstallerVersion;
 }
 
 function translateDocument(language) {
@@ -137,6 +158,7 @@ document.querySelectorAll("[data-language]").forEach((button) => button.addEvent
 }));
 
 const installButton = document.querySelector("#install-button");
+const versionLabel = document.querySelector("#firmware-version");
 const statusLabel = document.querySelector("#installer-status");
 const firmwareSelect = document.querySelector("#firmware-select");
 const downgradeWarning = document.querySelector("#installer-downgrade");
@@ -156,17 +178,30 @@ function refreshFirmwareOptions() {
   firmwareSelect.value = selectedVersion;
 }
 
-async function selectFirmware(release) {
-  const response = await fetch(release.manifest, { cache: "no-store" });
-  if (!response.ok) throw new Error(`manifest HTTP ${response.status}`);
-  const manifest = await response.json();
-  const build = manifest.builds?.find((item) => item.chipFamily === "ESP32-S3");
-  if (manifest.version !== release.version || !build || build.parts?.length !== 4) throw new Error("invalid installation manifest");
-  installButton.setAttribute("manifest", release.manifest);
-  installButton.setAttribute("ready", "");
-  installerVersion = manifest.version;
-  installerAvailable = true;
-  downgradeWarning.hidden = installerVersion === latestInstallerVersion;
+async function selectFirmware() {
+  const requestId = ++installerRequestId;
+  const version = firmwareSelect.value;
+  const manifestPath = firmwareSelect.selectedOptions[0].dataset.manifest;
+  installButton.removeAttribute("ready");
+  installButton.removeAttribute("manifest");
+  installerState = "loading";
+  updateInstallerText();
+
+  try {
+    const response = await fetch(manifestPath, { cache: "no-store" });
+    if (!response.ok) throw new Error(`manifest HTTP ${response.status}`);
+    const manifest = await response.json();
+    if (requestId !== installerRequestId) return;
+    const build = manifest.builds?.find((item) => item.chipFamily === "ESP32-S3");
+    if (manifest.version !== version || !build || build.parts?.length !== 4) throw new Error("invalid installation manifest");
+    installButton.setAttribute("manifest", manifestPath);
+    installButton.setAttribute("ready", "");
+    installerState = "ready";
+  } catch (error) {
+    if (requestId !== installerRequestId) return;
+    installerState = "error";
+    console.info(messages[currentLanguage].log, error.message);
+  }
   updateInstallerText();
 }
 
@@ -180,26 +215,16 @@ async function prepareInstaller() {
     latestInstallerVersion = installerReleases[0].version;
     refreshFirmwareOptions();
     firmwareSelect.disabled = false;
-    await selectFirmware(catalog.releases[0]);
   } catch (error) {
-    statusLabel.classList.add("error");
-    console.info(messages[currentLanguage].log, error.message);
-  }
-  updateInstallerText();
-}
-
-firmwareSelect.addEventListener("change", async () => {
-  statusLabel.classList.remove("error");
-  installButton.removeAttribute("ready");
-  try {
-    await selectFirmware({ version: firmwareSelect.value, manifest: firmwareSelect.selectedOptions[0].dataset.manifest });
-  } catch (error) {
-    installerAvailable = false;
-    statusLabel.classList.add("error");
+    installerState = "waiting";
     console.info(messages[currentLanguage].log, error.message);
     updateInstallerText();
+    return;
   }
-});
+  await selectFirmware();
+}
+
+firmwareSelect.addEventListener("change", selectFirmware);
 
 translateDocument(preferredLanguage());
 prepareInstaller();
