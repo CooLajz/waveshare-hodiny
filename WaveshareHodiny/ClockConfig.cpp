@@ -295,13 +295,22 @@ void normalizeConfig(ClockConfig &config) {
 }
 }  // namespace
 
+ClockRadarMode clockConfigEffectiveRadarMode(const ClockConfig &config) {
+  if (config.radarMode == CLOCK_RADAR_AUTO) {
+    if (config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_CZECHIA) return CLOCK_RADAR_CHMI;
+    if (config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_SLOVAKIA) return CLOCK_RADAR_SHMU;
+    return CLOCK_RADAR_OFF;
+  }
+  return static_cast<ClockRadarMode>(config.radarMode);
+}
+
 bool clockConfigRadarAvailable(const ClockConfig &config) {
-  return config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_CZECHIA ||
-         config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_SLOVAKIA;
+  const auto mode = clockConfigEffectiveRadarMode(config);
+  return mode == CLOCK_RADAR_CHMI || mode == CLOCK_RADAR_SHMU;
 }
 
 uint8_t clockConfigEffectiveRadarSource(const ClockConfig &config) {
-  return config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_SLOVAKIA
+  return clockConfigEffectiveRadarMode(config) == CLOCK_RADAR_SHMU
       ? CLOCK_RADAR_SOURCE_SHMU : config.radarSource;
 }
 
@@ -341,6 +350,9 @@ bool clockAppearanceLoad(ClockAppearanceConfig &appearance,
   const auto defaultProfile = hasSavedSettings ? WeatherUnitProfile::Legacy : WeatherUnitProfile::Metric;
   appearance.unitProfile = static_cast<WeatherUnitProfile>(
       preferences.getUChar("unitProfile", static_cast<uint8_t>(defaultProfile)));
+  if (preferences.getBytesLength("decimalDot"))
+    appearance.decimalSeparator = preferences.getBool("decimalDot", false)
+        ? DecimalSeparator::Dot : DecimalSeparator::Comma;
   appearance.retroWeatherRaster = preferences.getBool("retroWxRaster", true);
   appearance.retroFixedWeekday = preferences.getBool("retroFixedDay", false);
   appearance.retroDateFormat = preferences.getUChar("retroDateFmt", 0);
@@ -424,6 +436,9 @@ bool clockAppearanceSave(const ClockAppearanceConfig &appearance) {
   const bool unitProfileSaved = appearance.unitProfile == WeatherUnitProfile::Legacy
       ? preferences.remove("unitProfile")
       : preferences.putUChar("unitProfile", static_cast<uint8_t>(appearance.unitProfile)) == sizeof(uint8_t);
+  const bool separatorSaved = appearance.decimalSeparator == DecimalSeparator::Automatic
+      ? preferences.remove("decimalDot")
+      : preferences.putBool("decimalDot", appearance.decimalSeparator == DecimalSeparator::Dot) == sizeof(bool);
   const bool retroDateSaved = preferences.putUChar("retroDateFmt", appearance.retroDateFormat <= 13 ? appearance.retroDateFormat : 0) == sizeof(uint8_t);
   const bool retroWeekdaySaved = preferences.putBool("retroFixedDay", appearance.retroFixedWeekday) == sizeof(bool);
   const bool retroWeatherSaved = preferences.putBool("retroWxRaster", appearance.retroWeatherRaster) == sizeof(bool);
@@ -482,7 +497,10 @@ bool clockAppearanceSave(const ClockAppearanceConfig &appearance) {
                           appearance.monochromeWeatherIconColor & 0xFFFFFF) ==
       sizeof(uint32_t);
   preferences.end();
-  const bool ok = backgroundSaved && digitalDividerSaved && retroDateSaved && retroWeekdaySaved && timeFormatSaved && temperatureUnitSaved && unitProfileSaved && retroWeatherSaved && retroProgressSaved && retroSourcesSaved && retroGhostSaved && styleSaved && toneSaved && handToneSaved && accentColorSaved &&
+  const bool ok = backgroundSaved && digitalDividerSaved && retroDateSaved && retroWeekdaySaved &&
+         timeFormatSaved && temperatureUnitSaved && unitProfileSaved && separatorSaved &&
+         retroWeatherSaved && retroProgressSaved && retroSourcesSaved && retroGhostSaved &&
+         styleSaved && toneSaved && handToneSaved && accentColorSaved &&
          accentsSaved && tintedHandsSaved && tintedHighlightsSaved && outlineHandsSaved && monoValuesSaved &&
          valuesAboveSaved && dateFormatSaved && dateColorSaved &&
          weatherColorSaved && transitionSaved && digitsSavedA && digitsSavedB && retroColorsSaved;
@@ -536,7 +554,7 @@ bool clockConfigBegin() {
 
 bool clockConfigSchemaSupported(uint32_t schema) {
   return schema == CLOCK_CONFIG_SCHEMA_VERSION || schema == 20 ||
-         schema == 24 || schema == 25 || schema == 26 || schema == 27 || schema == 28 || schema == 29 || schema == 30 || schema == 31 || schema == 32;
+         (schema >= 24 && schema <= 33);
 }
 
 bool clockConfigValidate(const ClockConfig &c) {
@@ -568,7 +586,8 @@ bool clockConfigValidate(const ClockConfig &c) {
   }
 #undef VALID_BOOL
 #undef VALID_TEXT
-  if (c.radarSource > CLOCK_RADAR_SOURCE_MAX_Z_MASKED ||
+  if (c.radarMode > CLOCK_RADAR_OFF || c.radarHatching > 1 ||
+      c.radarSource > CLOCK_RADAR_SOURCE_MAX_Z_MASKED ||
       c.firmwareUpdateMinuteOfDay >= 1440 ||
       c.schemaVersion != CLOCK_CONFIG_SCHEMA_VERSION || c.dataSource > 1 ||
       c.weatherIconStyle > 2 || c.nightVisualMode > 1 || c.timeFont > 3 ||
@@ -663,14 +682,19 @@ bool clockConfigDecodeRecord(const void *data, size_t storedSize, ClockConfig &c
   const bool readComplete = data && supportedSize;
   if (!readComplete) return false;
   memcpy(&record, data, storedSize);
-  const bool currentRecord =
-      readComplete && storedSize == sizeof(record) &&
+  // Schema 33 has the same layout. Verify the original bytes before replacing
+  // the former reserved bytes, which were not validated by older firmware.
+  if (storedSize == sizeof(record) &&
       record.magic == CONFIG_MAGIC &&
-      record.schemaVersion == CLOCK_CONFIG_SCHEMA_VERSION &&
-      record.config.schemaVersion == CLOCK_CONFIG_SCHEMA_VERSION &&
-      record.checksum == configChecksum(record.config);
-  if (currentRecord) {
+      (record.schemaVersion == CLOCK_CONFIG_SCHEMA_VERSION || record.schemaVersion == 33) &&
+      record.config.schemaVersion == record.schemaVersion &&
+      record.checksum == configChecksum(record.config)) {
     config = record.config;
+    if (record.schemaVersion == 33) {
+      config.schemaVersion = CLOCK_CONFIG_SCHEMA_VERSION;
+      config.radarMode = CLOCK_RADAR_AUTO;
+      config.radarHatching = 0;
+    }
     if (!clockConfigValidate(config)) return false;
     normalizeConfig(config);
     return true;
@@ -684,6 +708,8 @@ bool clockConfigDecodeRecord(const void *data, size_t storedSize, ClockConfig &c
       legacyV32.checksum == bytesChecksum(legacyV32.config, sizeof(legacyV32.config))) {
     memcpy(&config, legacyV32.config, sizeof(legacyV32.config));
     config.schemaVersion = CLOCK_CONFIG_SCHEMA_VERSION;
+    config.radarMode = CLOCK_RADAR_AUTO;
+    config.radarHatching = 0;
     if (!clockConfigValidate(config)) return false;
     normalizeConfig(config);
     return true;

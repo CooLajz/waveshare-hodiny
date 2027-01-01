@@ -287,6 +287,7 @@ bool previewClockAppearanceFromWeb(const ClockAppearanceConfig &appearance) {
     clockPageAppearance = activeAppearance;
   clockPageAppearance.unitProfile = activeAppearance.unitProfile;
   clockPageAppearance.useFahrenheit = activeAppearance.useFahrenheit;
+  clockPageAppearance.decimalSeparator = activeAppearance.decimalSeparator;
   pendingAppearance = activeAppearance;
   clockAppearanceApplyPending = true;
   return true;
@@ -376,12 +377,7 @@ void applyPendingRuntimeConfiguration() {
   chmiRadarServiceSetActive(
       radarAvailable && clockDashboardRadarVisible(),
       radarAvailable && dashboardConfigBuffer.automaticRadarRotation && dashboardConfigBuffer.radarDisplaySeconds > 0,
-      dashboardConfigBuffer.openMeteoLatitude,
-      dashboardConfigBuffer.openMeteoLongitude,
-      dashboardConfigBuffer.radarRadiusKm,
-      dashboardConfigBuffer.radarFrameCount,
-      dashboardConfigBuffer.radarMapOpacity,
-      dashboardConfigBuffer.radarPauseSeconds, clockConfigEffectiveRadarSource(dashboardConfigBuffer));
+      dashboardConfigBuffer);
   // Zápis do flash může na ESP32-S3 rozhodit vertikální synchronizaci RGB
   // panelu. Provádíme ji až po dokončení obsluhy HTTP požadavku.
   LCD_Resync();
@@ -461,10 +457,7 @@ void handleRadarVisibility(bool visible) {
   const bool radarAvailable = clockConfigRadarAvailable(config);
   chmiRadarServiceSetActive(radarAvailable && visible,
                             radarAvailable && config.automaticRadarRotation && config.radarDisplaySeconds > 0,
-                            config.openMeteoLatitude,
-                            config.openMeteoLongitude, config.radarRadiusKm,
-                            config.radarFrameCount, config.radarMapOpacity,
-                            config.radarPauseSeconds, clockConfigEffectiveRadarSource(config));
+                            config);
 }
 
 void handleRadarRangeChange(int8_t direction) {
@@ -509,12 +502,7 @@ void maintainRadarRangeChange() {
         (clockDashboardRadarVisible() || (config.automaticRadarRotation && config.radarDisplaySeconds > 0))) {
       chmiRadarServiceSetActive(clockDashboardRadarVisible(),
                                 config.automaticRadarRotation && config.radarDisplaySeconds > 0,
-                                config.openMeteoLatitude,
-                                config.openMeteoLongitude,
-                                config.radarRadiusKm,
-                                config.radarFrameCount,
-                                config.radarMapOpacity,
-                                config.radarPauseSeconds, clockConfigEffectiveRadarSource(config));
+                                config);
     }
   }
 }
@@ -541,12 +529,7 @@ bool previewRadarRangeFromWeb(uint16_t radiusKm) {
   if (clockDashboardRadarVisible() || (config.automaticRadarRotation && config.radarDisplaySeconds > 0)) {
     chmiRadarServiceSetActive(clockDashboardRadarVisible(),
                               config.automaticRadarRotation && config.radarDisplaySeconds > 0,
-                              config.openMeteoLatitude,
-                              config.openMeteoLongitude,
-                              config.radarRadiusKm,
-                              config.radarFrameCount,
-                              config.radarMapOpacity,
-                              config.radarPauseSeconds, clockConfigEffectiveRadarSource(config));
+                              config);
   }
   return true;
 }
@@ -591,8 +574,7 @@ void maintainAutomaticRadarRotation() {
   if (now - displayModeStartedAt < static_cast<unsigned long>(seconds[current]) * 1000UL) return;
   ChmiRadarSnapshot snapshot;
   chmiRadarServiceSnapshot(snapshot);
-  if (current != 2 && !(snapshot.ready && !snapshot.loading &&
-      !snapshot.fullPreparationInProgress && snapshot.animationFrameCount == config.radarFrameCount))
+  if (current != 2 && !snapshot.readyForRotation)
     seconds[2] = 0; // A loading/unavailable radar must not stall the other pages.
   const uint8_t next = nextRotationPage(current, seconds);
   if (next == current) return;
@@ -986,9 +968,7 @@ void maintainNetworkTime() {
     chmiRadarServiceSetActive(
         radarAvailable && clockDashboardRadarVisible(),
         radarAvailable && config.automaticRadarRotation && config.radarDisplaySeconds > 0,
-        config.openMeteoLatitude, config.openMeteoLongitude,
-        config.radarRadiusKm, config.radarFrameCount,
-        config.radarMapOpacity, config.radarPauseSeconds, clockConfigEffectiveRadarSource(config));
+        config);
 #if !FIRMWARE_RELEASE
     Serial.println("NTP synchronizovano");
 #endif
@@ -1963,11 +1943,7 @@ void setup() {
                        handleRadarRangeChange);
   clockDashboardApplyConfiguration(runtimeConfig);
   chmiRadarServiceBegin();
-  chmiRadarServiceSetActive(
-      false, false,
-      runtimeConfig.openMeteoLatitude, runtimeConfig.openMeteoLongitude,
-      runtimeConfig.radarRadiusKm, runtimeConfig.radarFrameCount,
-      runtimeConfig.radarMapOpacity, runtimeConfig.radarPauseSeconds, clockConfigEffectiveRadarSource(runtimeConfig));
+  chmiRadarServiceSetActive(false, false, runtimeConfig);
   clockDashboardSetSecond(60);
   displayResyncAt = millis() + 2000;
 #if !FIRMWARE_RELEASE

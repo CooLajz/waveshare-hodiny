@@ -595,12 +595,22 @@ const char *unitProfileName(WeatherUnitProfile profile) {
   return "legacy";
 }
 
-void appendUnitProfileJson(String &result, const ClockAppearanceConfig &saved,
-                           const ClockAppearanceConfig &active) {
+const char *decimalSeparatorName(DecimalSeparator separator) {
+  if (separator == DecimalSeparator::Comma) return "comma";
+  if (separator == DecimalSeparator::Dot) return "dot";
+  return "auto";
+}
+
+void appendNumberFormatJson(String &result, const ClockAppearanceConfig &saved,
+                            const ClockAppearanceConfig &active) {
   result += F(",\"unitProfile\":\"");
   result += unitProfileName(saved.unitProfile);
   result += F("\",\"activeUnitProfile\":\"");
   result += unitProfileName(active.unitProfile);
+  result += F("\",\"decimalSeparator\":\"");
+  result += decimalSeparatorName(saved.decimalSeparator);
+  result += F("\",\"activeDecimalSeparator\":\"");
+  result += decimalSeparatorName(active.decimalSeparator);
   result += '"';
 }
 
@@ -872,6 +882,15 @@ bool validRadarRadius(int radiusKm) {
          radiusKm == 100 || radiusKm == 200;
 }
 
+const char *radarModeName(uint8_t mode) {
+  switch (mode) {
+    case CLOCK_RADAR_AUTO: return "auto";
+    case CLOCK_RADAR_CHMI: return "chmi";
+    case CLOCK_RADAR_SHMU: return "shmu";
+    default: return "off";
+  }
+}
+
 bool parseHtmlColor(const String &value, uint32_t &color);
 
 bool parseDateFormat(const String &value, uint8_t &format) {
@@ -912,7 +931,14 @@ void radarRangeState(uint16_t &savedRadiusKm, uint16_t &activeRadiusKm) {
 
 bool parseFiniteFloat(const String &text, float &value);
 
-bool readWeatherUnitsFromRequest(ClockAppearanceConfig &appearance) {
+bool readNumberFormatFromRequest(ClockAppearanceConfig &appearance) {
+  if (server.hasArg("decimalSeparator")) {
+    const String value = server.arg("decimalSeparator");
+    if (value == "auto") appearance.decimalSeparator = DecimalSeparator::Automatic;
+    else if (value == "comma") appearance.decimalSeparator = DecimalSeparator::Comma;
+    else if (value == "dot") appearance.decimalSeparator = DecimalSeparator::Dot;
+    else return false;
+  }
   if (server.hasArg("unitProfile")) {
     const String value = server.arg("unitProfile");
     if (value == "metric") appearance.unitProfile = WeatherUnitProfile::Metric;
@@ -943,6 +969,7 @@ bool readAppearanceFromRequest(ClockAppearanceConfig &appearance) {
     appearance.use12HourFormat = active.use12HourFormat;
     appearance.useFahrenheit = active.useFahrenheit;
     appearance.unitProfile = active.unitProfile;
+    appearance.decimalSeparator = active.decimalSeparator;
     appearance.retroWeatherRaster = active.retroWeatherRaster;
     appearance.retroFixedWeekday = active.retroFixedWeekday;
     appearance.retroDateFormat = active.retroDateFormat;
@@ -955,7 +982,7 @@ bool readAppearanceFromRequest(ClockAppearanceConfig &appearance) {
     appearance.retroMetricADigits = active.retroMetricADigits;
     appearance.retroMetricBDigits = active.retroMetricBDigits;
   }
-  if (!readWeatherUnitsFromRequest(appearance)) return false;
+  if (!readNumberFormatFromRequest(appearance)) return false;
   if (server.hasArg("animatedScreenTransitions")) {
     const String value = server.arg("animatedScreenTransitions");
     if (value != "0" && value != "1") return false;
@@ -1559,6 +1586,9 @@ void handleGetConfig() {
       : config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_CZECHIA ? F("CZ") : F("OTHER");
   result += F("\",\"radarAvailable\":");
   result += clockConfigRadarAvailable(config) ? F("true") : F("false");
+  result += F(",\"radarMode\":\"");
+  result += radarModeName(config.radarMode);
+  result += '"';
   result += F(",\"radarRadiusKm\":");
   result += savedRadarRadiusKm;
   result += F(",\"radarActiveRadiusKm\":");
@@ -1586,6 +1616,8 @@ void handleGetConfig() {
 
   result += F(",\"radarMapOpacity\":");
   result += config.radarMapOpacity;
+  result += F(",\"radarHatching\":");
+  result += config.radarHatching ? F("true") : F("false");
   result += F(",\"radarPauseSeconds\":");
   result += config.radarPauseSeconds;
   result += F(",\"automaticRadarRotation\":");
@@ -1644,7 +1676,7 @@ void handleGetConfig() {
   result += activeAppearance.use12HourFormat ? F("true") : F("false");
   result += F(",\"activeUseFahrenheit\":");
   result += displaysFahrenheit(activeAppearance.unitProfile, activeAppearance.useFahrenheit) ? F("true") : F("false");
-  appendUnitProfileJson(result, savedAppearance, activeAppearance);
+  appendNumberFormatJson(result, savedAppearance, activeAppearance);
   appendWeatherUnitsJson(result);
   result += F(",\"activeRetroWeatherRaster\":");
   result += activeAppearance.retroWeatherRaster ? F("true") : F("false");
@@ -2127,6 +2159,17 @@ void handleSaveConfig() {
     sendError(400, F("Nejprve vyhledejte platnou polohu zařízení."));
     return;
   }
+  if (server.hasArg("radarMode")) {
+    const String mode = server.arg("radarMode");
+    if (mode == "auto") config.radarMode = CLOCK_RADAR_AUTO;
+    else if (mode == "chmi") config.radarMode = CLOCK_RADAR_CHMI;
+    else if (mode == "shmu") config.radarMode = CLOCK_RADAR_SHMU;
+    else if (mode == "off") config.radarMode = CLOCK_RADAR_OFF;
+    else {
+      sendError(400, F("Výběr meteoradaru není platný."));
+      return;
+    }
+  }
   const int radarRadiusKm = server.arg("radarRadiusKm").toInt();
   if (!validRadarRadius(radarRadiusKm)) {
     sendError(400, F("Rozsah meteoradaru není platný."));
@@ -2153,6 +2196,14 @@ void handleSaveConfig() {
     return;
   }
   config.radarMapOpacity = static_cast<uint8_t>(radarMapOpacity);
+  if (server.hasArg("radarHatching")) {
+    const String hatching = server.arg("radarHatching");
+    if (hatching != "0" && hatching != "1") {
+      sendError(400, F("Nastavení šrafování meteoradaru není platné."));
+      return;
+    }
+    config.radarHatching = hatching == "1";
+  }
   const int radarPauseSeconds = server.arg("radarPauseSeconds").toInt();
   if (radarPauseSeconds < 0 || radarPauseSeconds > 30) {
     sendError(400, F("Pauza animace meteoradaru musí být od 0 do 30 sekund."));
@@ -2592,7 +2643,7 @@ void handleRadarRangeState() {
 void handleRadarRangePreview() {
   extendWebAvailability();
   if (!clockConfigRadarAvailable(currentConfig())) {
-    sendError(409, F("Meteoradar je dostupný pro lokality v České republice a na Slovensku."));
+    sendError(409, F("Meteoradar není aktivní. Vyberte radar a uložte změny."));
     return;
   }
   const int radiusKm = server.arg("radiusKm").toInt();
@@ -2611,12 +2662,13 @@ void handleRadarRangePreview() {
 void handleClockAppearancePreview() {
   extendWebAvailability();
   ClockAppearanceConfig appearance;
-  const bool unitsOnly = (server.hasArg("unitProfile") || server.hasArg("useFahrenheit")) && !server.hasArg("clockStyle");
-  if (unitsOnly) {
+  const bool numberFormatOnly = !server.hasArg("clockStyle") &&
+      (server.hasArg("unitProfile") || server.hasArg("useFahrenheit") || server.hasArg("decimalSeparator"));
+  if (numberFormatOnly) {
     ClockAppearanceConfig saved;
     appearanceState(saved, appearance);
-    if (!readWeatherUnitsFromRequest(appearance)) {
-      sendError(400, F("Profil jednotek počasí není platný."));
+    if (!readNumberFormatFromRequest(appearance)) {
+      sendError(400, F("Profil jednotek nebo desetinný oddělovač není platný."));
       return;
     }
   } else if (!readAppearanceFromRequest(appearance)) {
@@ -2685,7 +2737,7 @@ void handleClockAppearancePreview() {
   result += active.use12HourFormat ? F("true") : F("false");
   result += F(",\"activeUseFahrenheit\":");
   result += displaysFahrenheit(active.unitProfile, active.useFahrenheit) ? F("true") : F("false");
-  appendUnitProfileJson(result, saved, active);
+  appendNumberFormatJson(result, saved, active);
   result += F(",\"activeRetroWeatherRaster\":");
   result += active.retroWeatherRaster ? F("true") : F("false");
   result += F(",\"activeRetroFixedWeekday\":");
@@ -3025,6 +3077,11 @@ void handleDiagnostics() {
   result += radar.preparationInProgress ? F("true") : F("false");
   result += F(",\"available\":");
   result += clockConfigRadarAvailable(config) ? F("true") : F("false");
+  result += F(",\"mode\":\"");
+  result += radarModeName(config.radarMode);
+  result += F("\",\"provider\":\"");
+  result += radarModeName(clockConfigEffectiveRadarMode(config));
+  result += '"';
   result += F(",\"location\":\"");
   result += jsonEscape(config.openMeteoCity);
   result += F("\",\"latitude\":");

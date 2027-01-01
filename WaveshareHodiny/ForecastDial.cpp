@@ -1,4 +1,5 @@
 #include "ForecastDial.h"
+#include "ClockNumberFormat.h"
 #include "ForecastFanRegion.h"
 #include "HourlyForecastService.h"
 #include "ClockTimezone.h"
@@ -23,6 +24,7 @@ bool fanInitialized = false;
 ForecastFanBuild fanBuild;
 float currentTemperature = NAN;
 TemperatureUnit displayTemperatureUnit = TemperatureUnit::Celsius;
+char decimalSeparator = ',';
 constexpr int CENTER_RADIUS = 108;
 constexpr int OUTER_RING_RADIUS = 218;
 constexpr int OUTER_RING_WIDTH = 2;
@@ -41,10 +43,8 @@ void updateCenterTemperature() {
   const float temperature = convertTemperature(
       currentTemperature, TemperatureUnit::Celsius, displayTemperatureUnit);
   char value[24];
-  if (std::isfinite(temperature))
-    snprintf(value, sizeof(value), "%.1f", std::fabs(temperature) < 0.05f ? 0.0 : temperature);
-  else
-    snprintf(value, sizeof(value), "--");
+  formatClockNumber(value, sizeof(value), std::fabs(temperature) < 0.05f ? 0.0f : temperature,
+                    1, decimalSeparator);
   const char *unit = temperatureUnitSymbol(displayTemperatureUnit);
   lv_label_set_text(temperatureLabel, value);
   lv_label_set_text(temperatureShadow, value);
@@ -431,9 +431,10 @@ void forecastDialUpdate(bool redNight) {
   }
 }
 
-void forecastDialSetTemperatureUnit(TemperatureUnit unit) {
-  if (displayTemperatureUnit == unit) return;
+void forecastDialSetTemperatureFormat(TemperatureUnit unit, char separator) {
+  if (displayTemperatureUnit == unit && decimalSeparator == separator) return;
   displayTemperatureUnit = unit;
+  decimalSeparator = separator;
   if (dial) {
     updateCenterTemperature();
     lv_obj_invalidate(dial);

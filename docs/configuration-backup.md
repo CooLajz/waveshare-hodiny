@@ -90,13 +90,23 @@ little-endian representation. Wi-Fi cannot be encoded by this registry.
 
 `clock-config/config` retains the established checked binary record. Its source
 schema must match the authenticated header. `clockConfigDecodeRecord()` is a
-pure decoder/migrator for schemas 20, 24, 25, 26, 27, 28, 29 and current 30. It never
-writes or falls back to a default configuration on malformed input. Main config,
+pure decoder/migrator for schema 20 and schemas 24 through 34. Schema 34 uses
+two previously reserved bytes at offsets 2889 and 2890 for radar selection
+(automatic, CHMI, SHMU or disabled) and no-data hatching (0 off, 1 on).
+Older records restore automatic selection and turn hatching off regardless of
+the destination settings. The saved location and Czech product preference are
+preserved where present. The record size is unchanged from schema 33.
+The decoder never writes or falls back to a default configuration on malformed input. Main config,
 appearance ranges, web mode, web password record and control secret are checked
 before commit. Export materializes saved appearance defaults; import replaces
 the settings image instead of merging with the destination. New fields on a
 supported old image receive explicit migration/loader defaults, never target
 device values. Add migration fixtures whenever this contract changes.
+
+The optional `clock-look/decimalDot` byte stores a manual decimal separator
+(`0` for comma, `1` for dot). Automatic mode omits the key. Restoring a backup
+without this key selects the separator from the clock language, overriding
+any manual choice previously stored on the destination.
 
 Firmware SemVer is descriptive: a newer source FW with a supported schema can
 be restored. An unsupported schema or container version cannot. Schema policy

@@ -15,6 +15,53 @@ bool clockTimezoneSupported(const char *name) {
 }
 uint32_t checksum(const void *data,size_t length){uint32_t h=2166136261u;const auto*p=static_cast<const uint8_t*>(data);while(length--){h^=*p++;h*=16777619u;}return h;}
 
+void testLegacyRadarBackup(const std::vector<uint8_t> &record) {
+  fakeNvs::values.clear();
+  settingsStoreTestReset();
+  assert(settingsStoreBegin());
+  ClockConfig config;
+  clockConfigApplyDefaults(config);
+  config.radarMode = CLOCK_RADAR_CHMI;
+  config.radarHatching = 1;
+  assert(clockConfigSave(config));
+
+  // Build an authenticated schema 33 backup without modifying the destination.
+  SettingsPreferences prefs;
+  assert(settingsTransactionBegin());
+  assert(prefs.begin("clock-config", false));
+  assert(prefs.putBytes("config", record.data(), record.size()) == record.size());
+  assert(prefs.begin("web-mode") && prefs.putUChar("mode", 2) == 1);
+  assert(prefs.begin("control-api") && prefs.putString("secret", "0123456789abcdef0123456789abcdef") == 32);
+  uint8_t snapshot[SETTINGS_IMAGE_CAPACITY];
+  size_t size = 0;
+  assert(settingsExport(snapshot, sizeof(snapshot), size));
+  settingsTransactionAbort();
+  BackupMetadata meta;
+  strcpy(meta.firmware, "2.1.2");
+  meta.configSchema = 33;
+  char file[BACKUP_FILE_CAPACITY];
+  assert(backupEncrypt(snapshot, size, "synthetic-password", meta, file, sizeof(file)));
+  assert(clockConfigLoad(config) && config.radarHatching);
+  BackupMetadata header;
+  assert(backupDecrypt(file, strlen(file), "synthetic-password", header, snapshot, sizeof(snapshot), size));
+  assert(header.configSchema == 33 && clockConfigSchemaSupported(header.configSchema));
+  assert(settingsImport(snapshot, size));
+  assert(prefs.begin("clock-config", true));
+  std::vector<uint8_t> imported(record.size());
+  assert(prefs.getBytes("config", imported.data(), imported.size()) == imported.size());
+  assert(imported == record);
+  assert(clockConfigDecodeRecord(imported.data(), imported.size(), config) && clockConfigValidate(config));
+  assert(config.radarMode == CLOCK_RADAR_AUTO && !config.radarHatching);
+  assert(clockConfigSave(config));
+  assert(clockConfigLoad(config));
+  assert(config.radarMode == CLOCK_RADAR_AUTO && !config.radarHatching);
+  assert(settingsTransactionCommit());
+  settingsStoreTestReset();
+  assert(settingsStoreBegin() && clockConfigLoad(config));
+  assert(config.radarMode == CLOCK_RADAR_AUTO && !config.radarHatching);
+  puts("PASS: encrypted legacy restore resets radar overrides, including after reboot");
+}
+
 void testMigration() {
   const ClockBackgroundOptions backgroundDefaults;
   assert(backgroundDefaults.present == 0);
@@ -22,18 +69,27 @@ void testMigration() {
   ClockConfig current; clockConfigApplyDefaults(current);
   strcpy(current.homeAssistantToken,"synthetic-test-token");
   const struct { uint32_t schema; size_t prefix; } cases[] = {
-      {20,2096},{24,2108},{25,2108},{26,2108},{27,2452},{28,2688},{29,2752},{30,2884}};
+      {20,2096},{24,2108},{25,2108},{26,2108},{27,2452},{28,2688},{29,2752},{30,2884},
+      {31,2888},{32,2892},{33,2952}};
   for(auto test:cases){
     std::vector<uint8_t> record(test.prefix+12);
     uint32_t magic=0x57484346;memcpy(record.data(),&magic,4);memcpy(record.data()+4,&test.schema,4);
     memcpy(record.data()+8,&current,test.prefix);memcpy(record.data()+8,&test.schema,4);
+    if (test.schema >= 32) {
+      // Older versions did not validate these reserved bytes.
+      record[8 + offsetof(ClockConfig, radarMode)] = 0xff;
+      record[8 + offsetof(ClockConfig, radarHatching)] = 0xff;
+    }
     if(test.schema==25)record[8+2106]=1;
     uint32_t hash=checksum(record.data()+8,test.prefix);memcpy(record.data()+8+test.prefix,&hash,4);
     const auto before=fakeNvs::values;
     ClockConfig decoded;assert(clockConfigDecodeRecord(record.data(),record.size(),decoded));
     assert(decoded.schemaVersion==CLOCK_CONFIG_SCHEMA_VERSION);assert(!decoded.forecastTemperatureEntityId[0]);assert(decoded.forecastDisplaySeconds==20);assert(!strcmp(decoded.homeAssistantToken,"synthetic-test-token"));
     if(test.schema==25)assert(decoded.language==CLOCK_LANGUAGE_ENGLISH);
+    assert(decoded.radarMode == CLOCK_RADAR_AUTO);
+    assert(!decoded.radarHatching);
     assert(fakeNvs::values==before); // Decoder must be pure, including migrations.
+    if (test.schema == 33) testLegacyRadarBackup(record);
     record[12]^=1;assert(!clockConfigDecodeRecord(record.data(),record.size(),decoded));
   }
   uint8_t invalid[16]={};ClockConfig decoded;assert(!clockConfigDecodeRecord(invalid,sizeof(invalid),decoded));
@@ -170,6 +226,8 @@ void testCompleteSnapshot() {
   ClockConfig source; clockConfigApplyDefaults(source);
   source.dataSource=CLOCK_DATA_SOURCE_HOME_ASSISTANT;
   source.radarSource=CLOCK_RADAR_SOURCE_MAX_Z_MASKED;
+  source.radarMode=CLOCK_RADAR_SHMU;
+  source.radarHatching=1;
   source.alarms.entries[0]={435,31,1}; source.alarms.entries[11]={510,96,1};
   source.alarms.skippedEpoch=1791781500; source.alarms.lastMinuteKey=66200000;
   strcpy(source.homeAssistantUrl,"http://synthetic.invalid:8123");
@@ -202,6 +260,8 @@ void testCompleteSnapshot() {
   uint32_t hash=checksum(credential,52);memcpy(credential+52,&hash,4);
   assert(settingsTransactionBegin());assert(clockConfigSave(source));assert(clockAppearanceSave(appearance));
   SettingsPreferences prefs;prefs.begin("web-auth");assert(prefs.putBytes("credential",credential,56)==56);
+  assert(prefs.begin("clock-look", true));
+  assert(prefs.getBytesLength("decimalDot") == 0);
   prefs.begin("control-api");assert(prefs.putString("secret","0123456789abcdef0123456789abcdef")==32);
   prefs.begin("web-mode");assert(prefs.putUChar("mode",2)==1);assert(settingsTransactionCommit());
   uint8_t snapshot[SETTINGS_IMAGE_CAPACITY];size_t snapshotLength=0;assert(settingsExport(snapshot,sizeof(snapshot),snapshotLength));
@@ -210,10 +270,16 @@ void testCompleteSnapshot() {
   assert(!strstr(file,"synthetic-complete-token")&&!strstr(file,"synthetic-tmep-key"));
   // Destination starts with entirely different settings and no credentials.
   ClockConfig target;clockConfigApplyDefaults(target);assert(clockConfigSave(target));
+  // An old image must replace even an explicit override on the destination.
+  ClockAppearanceConfig destination;
+  destination.decimalSeparator = DecimalSeparator::Dot;
+  assert(clockAppearanceSave(destination));
   prefs.begin("web-auth");assert(prefs.remove("credential"));
   uint8_t plain[SETTINGS_IMAGE_CAPACITY];size_t size;BackupMetadata header;
   assert(backupDecrypt(file,strlen(file),"synthetic-password",header,plain,sizeof(plain),size));
   assert(settingsImport(plain,size));ClockConfig restored;assert(clockConfigLoad(restored));assert(!strcmp(restored.forecastTemperatureEntityId,"sensor.forecast_temperature"));assert(restored.forecastDisplaySeconds==37);assert(restored.radarSource==CLOCK_RADAR_SOURCE_MAX_Z_MASKED);assert(restored.clockDisplaySeconds==0&&restored.radarDisplaySeconds==0);
+  assert(restored.radarMode == CLOCK_RADAR_SHMU);
+  assert(restored.radarHatching == 1);
   assert(!memcmp(&restored.alarms,&source.alarms,sizeof(AlarmSettings)));
   assert(!strcmp(restored.homeAssistantToken,source.homeAssistantToken));
   assert(!strcmp(restored.tmepExportKey,source.tmepExportKey));
@@ -222,6 +288,7 @@ void testCompleteSnapshot() {
   assert(!strcmp(restored.metricA.preset, "auto") && !strcmp(restored.metricA.name, "Venkovní čidlo"));
   assert(restored.metricAColorScale.points[0].value==source.metricAColorScale.points[0].value);
   ClockAppearanceConfig restoredAppearance;assert(clockAppearanceLoad(restoredAppearance));
+  assert(restoredAppearance.decimalSeparator == DecimalSeparator::Automatic);
   assert(restoredAppearance.use12HourFormat&&restoredAppearance.style==CLOCK_STYLE_RETRO_LCD);
   assert(restoredAppearance.useFahrenheit && restoredAppearance.unitProfile==WeatherUnitProfile::Legacy);
   assert(restoredAppearance.retroFixedWeekday);
@@ -230,6 +297,7 @@ void testCompleteSnapshot() {
   prefs.begin("web-auth",true);uint8_t readCredential[56];assert(prefs.getBytes("credential",readCredential,56)==56);
   assert(!memcmp(credential,readCredential,56));assert(settingsTransactionCommit());
   settingsStoreTestReset();assert(settingsStoreBegin());assert(clockConfigLoad(restored));
+  assert(restored.radarHatching == 1);
   assert(!memcmp(&restored.alarms,&source.alarms,sizeof(AlarmSettings)));
   assert(!strcmp(restored.homeAssistantToken,source.homeAssistantToken));
   assert(!strcmp(restored.leftValue.preset, "auto") && restored.leftSide.name[0] == '\0');
@@ -237,17 +305,29 @@ void testCompleteSnapshot() {
   prefs.begin("web-mode",true);assert(prefs.getUChar("mode")==2);
   assert(clockAppearanceLoad(restoredAppearance));assert(restoredAppearance.analogBackgroundColor==0x234567);assert(restoredAppearance.retroFixedWeekday);
   assert(restoredAppearance.useFahrenheit && restoredAppearance.unitProfile==WeatherUnitProfile::Legacy);
+  assert(restoredAppearance.decimalSeparator == DecimalSeparator::Automatic);
   restoredAppearance.unitProfile=WeatherUnitProfile::American;
+  restoredAppearance.decimalSeparator = DecimalSeparator::Comma;
   assert(clockAppearanceSave(restoredAppearance));
+  restored.radarHatching = 0;
+  assert(clockConfigSave(restored));
   assert(settingsExport(snapshot,sizeof(snapshot),snapshotLength));
   assert(backupEncrypt(snapshot,snapshotLength,"synthetic-password",meta,file,sizeof(file)));
+  restored.radarHatching = 1;
+  assert(clockConfigSave(restored));
   restoredAppearance.unitProfile=WeatherUnitProfile::Metric;
+  restoredAppearance.decimalSeparator = DecimalSeparator::Dot;
   assert(clockAppearanceSave(restoredAppearance));
+  settingsStoreTestReset();
+  assert(clockAppearanceLoad(restoredAppearance));
+  assert(restoredAppearance.decimalSeparator == DecimalSeparator::Dot);
   assert(backupDecrypt(file,strlen(file),"synthetic-password",header,plain,sizeof(plain),size));
   assert(settingsImport(plain,size));assert(clockAppearanceLoad(restoredAppearance));
   assert(restoredAppearance.unitProfile==WeatherUnitProfile::American && restoredAppearance.useFahrenheit);
+  assert(restoredAppearance.decimalSeparator == DecimalSeparator::Comma);
   assert(restoredAppearance.retroProgressMin==appearance.retroProgressMin);
   assert(clockConfigLoad(restored));
+  assert(!restored.radarHatching);
   assert(restored.metricAColorScale.points[0].value==source.metricAColorScale.points[0].value);
   assert(settingsTransactionCommit());
   restoredAppearance.unitProfile=WeatherUnitProfile::Metric;
@@ -255,6 +335,13 @@ void testCompleteSnapshot() {
   settingsStoreTestReset();
   assert(clockAppearanceLoad(restoredAppearance) && !restoredAppearance.useFahrenheit);
   assert(restoredAppearance.unitProfile==WeatherUnitProfile::Metric);
+  assert(restoredAppearance.decimalSeparator == DecimalSeparator::Comma);
+  restoredAppearance.decimalSeparator = DecimalSeparator::Automatic;
+  assert(clockAppearanceSave(restoredAppearance));
+  settingsStoreTestReset();
+  assert(clockAppearanceLoad(restoredAppearance));
+  assert(restoredAppearance.decimalSeparator == DecimalSeparator::Automatic);
+  assert(prefs.begin("clock-look", true) && !prefs.getBytesLength("decimalDot"));
   assert(restoredAppearance.retroDateFormat==10);
   // A normal color-only save must retain the weekday option and survive reboot.
   restoredAppearance.retroForegroundColor=0x123456;
@@ -306,6 +393,7 @@ void testConfigAllocationFailure() {
   settingsStoreTestReset();
   ClockAppearanceConfig appearance;
   assert(clockAppearanceLoad(appearance) && appearance.unitProfile==WeatherUnitProfile::Metric);
+  assert(appearance.decimalSeparator == DecimalSeparator::Automatic);
   // Repeated saves and loads must use independent scratch buffers.
   for (uint8_t brightness : {21, 82, 37}) {
     config.dayBrightness = brightness;

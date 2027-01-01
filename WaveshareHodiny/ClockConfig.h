@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include "ClockTimezone.h"
 #include "AlarmRules.h"
+#include "ClockNumberFormat.h"
 #include "WeatherUnits.h"
 
 constexpr size_t CLOCK_ROOM_NAME_LENGTH = 32;
@@ -35,7 +36,8 @@ constexpr size_t CLOCK_METRIC_COLOR_POINT_COUNT = 10;
 // Schema 31 appends the configurable daily firmware update time.
 // Schema 32 appends the CHMI radar product selection.
 // Schema 33 appends recurring alarms, master switch and occurrence bookkeeping.
-constexpr uint32_t CLOCK_CONFIG_SCHEMA_VERSION = 33;
+// Schema 34 uses two reserved bytes for the radar mode and missing-data hatching.
+constexpr uint32_t CLOCK_CONFIG_SCHEMA_VERSION = 34;
 
 enum ClockLanguage : uint8_t {
   CLOCK_LANGUAGE_UNSET = 0,
@@ -48,10 +50,17 @@ enum ClockDataSource : uint8_t {
   CLOCK_DATA_SOURCE_HOME_ASSISTANT = 1,
 };
 
+enum ClockRadarMode : uint8_t {
+  CLOCK_RADAR_AUTO = 0,
+  CLOCK_RADAR_CHMI = 1,
+  CLOCK_RADAR_SHMU = 2,
+  CLOCK_RADAR_OFF = 3,
+};
+
 enum ClockRadarSource : uint8_t {
   CLOCK_RADAR_SOURCE_MAX_Z = 0,
   CLOCK_RADAR_SOURCE_MAX_Z_MASKED = 1,
-  // Derived from location; never stored in radarSource.
+  // Derived from the selected provider. radarSource stores the Czech product.
   CLOCK_RADAR_SOURCE_SHMU = 2,
 };
 
@@ -113,6 +122,7 @@ struct ClockAppearanceConfig {
   bool use12HourFormat = false;
   bool useFahrenheit = false;
   WeatherUnitProfile unitProfile = WeatherUnitProfile::Metric;
+  DecimalSeparator decimalSeparator = DecimalSeparator::Automatic;
   uint8_t retroMetricADigits = 3;
   uint8_t retroMetricBDigits = 4;
   uint32_t retroBackgroundColor = 0xB7C1A5;
@@ -257,7 +267,9 @@ struct ClockConfig {
   uint16_t firmwareUpdateMinuteOfDay = 250; // Local time, default 04:10.
   uint16_t firmwareUpdateReserved = 0;
   uint8_t radarSource = CLOCK_RADAR_SOURCE_MAX_Z;
-  uint8_t radarSourceReserved[3] = {};
+  uint8_t radarMode = CLOCK_RADAR_AUTO;
+  uint8_t radarHatching = 0;
+  uint8_t radarSourceReserved = 0;
   AlarmSettings alarms;
 };
 
@@ -272,9 +284,11 @@ static_assert(offsetof(ClockConfig, language) == 2106 &&
                   offsetof(ClockConfig, forecastTemperatureEntityId) == 2756 &&
                   offsetof(ClockConfig, firmwareUpdateMinuteOfDay) == 2884 &&
                   offsetof(ClockConfig, radarSource) == 2888 &&
+                  offsetof(ClockConfig, radarMode) == 2889 &&
+                  offsetof(ClockConfig, radarHatching) == 2890 &&
                   offsetof(ClockConfig, alarms) == 2892 &&
                   sizeof(ClockConfig) == 2952,
-              "Schema 33 must preserve the complete schema 32 prefix.");
+              "Schema 34 must preserve the size and offsets of schema 33.");
 
 bool clockConfigBegin();
 bool clockConfigLoad(ClockConfig &config);
@@ -283,6 +297,7 @@ bool clockConfigSchemaSupported(uint32_t schema);
 bool clockConfigValidate(const ClockConfig &config);
 bool clockConfigDecodeRecord(const void *data, size_t size, ClockConfig &config);
 void clockConfigApplyDefaults(ClockConfig &config);
+ClockRadarMode clockConfigEffectiveRadarMode(const ClockConfig &config);
 bool clockConfigRadarAvailable(const ClockConfig &config);
 uint8_t clockConfigEffectiveRadarSource(const ClockConfig &config);
 bool clockAppearanceLoad(ClockAppearanceConfig &appearance,

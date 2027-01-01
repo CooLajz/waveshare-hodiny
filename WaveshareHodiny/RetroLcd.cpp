@@ -166,9 +166,19 @@ struct Painter {
     return dateFormat % 7 >= 5 ? (position == 4 || position == 7) : (position == 2 || position == 5);
   }
 
+  static bool narrowSymbol(char c) {
+    return c == '.' || c == ',' || c == ':';
+  }
+
   int width(const char *text,int w,int gap,bool dateSymbols=false) {
     int total=0;
-    for(const char *c=text;*c;++c) total+=(*c=='.'||*c==':'?std::max(4,w/3):(dateSymbols && dateSeparator(c-text) && (*c=='-' || *c=='/') ? std::max(5,w/2) : w))+gap;
+    for (const char *c = text; *c; ++c) {
+      int symbolWidth = w;
+      if (narrowSymbol(*c)) symbolWidth = std::max(4, w / 3);
+      else if (dateSymbols && dateSeparator(c - text) && (*c == '-' || *c == '/'))
+        symbolWidth = std::max(5, w / 2);
+      total += symbolWidth + gap;
+    }
     return std::max(0,total-gap);
   }
 
@@ -187,12 +197,19 @@ struct Painter {
           for(int row=0;row<length;++row)
             rect(x+cw-2-row*(cw-2)/(length-1),y+h/4+row,2,1,ink());
         }
-      } else if(*c=='.'||*c==':') {
+      } else if(narrowSymbol(*c)) {
         cw=std::max(4,w/3);
         int s=std::max(3,h/12);
         if(*c==':') {
           rect(x+(cw-s)/2,y+h/3-s/2,s,s,ink());
           rect(x+(cw-s)/2,y+2*h/3-s/2,s,s,ink());
+        } else if (*c == ',') {
+          // Keep the tail inside the digit box, even at the narrowest size.
+          const int left = x + (cw - s + 1) / 2;
+          rect(left, y + h - 2*s, s, s, ink());
+          rect(left + 1, y + h - s, s - 1, 1, ink());
+          rect(left, y + h - s + 1, s - 1, 1, ink());
+          rect(left - 1, y + h - 1, s - 1, 1, ink());
         } else rect(x+(cw-s)/2,y+h-s,s,s,ink());
       } else digit(*c,x,y,w,h,alphabet,solid);
       x+=cw+gap;
@@ -411,7 +428,7 @@ void retroLcdSetTime(const tm &value) {
 }
 
 void retroLcdUpdate(const ClockValues &values,const ClockMetricConfig &a,
-                    const ClockMetricConfig &b,bool useEnglish,bool useNight,
+                    const ClockMetricConfig &b,char separator,bool useEnglish,bool useNight,
                     bool connected,bool webActive,bool alarmActive,bool skipActive) {
   if(english!=useEnglish || night!=useNight) {
     english=useEnglish; night=useNight;
@@ -427,7 +444,8 @@ void retroLcdUpdate(const ClockValues &values,const ClockMetricConfig &a,
   for(int i=0;i<2;++i) {
     char formatted[32];
     bool extraMinus = false;
-    retroLcdFormatValue(formatted,sizeof(formatted),numbersIn[i],digitPlaces[i],configs[i]->decimals,&extraMinus);
+    retroLcdFormatValue(formatted, sizeof(formatted), numbersIn[i], digitPlaces[i],
+                        configs[i]->decimals, &extraMinus, separator);
     if(extraMinusValues[i]!=extraMinus || strcmp(numbers[i],formatted) || strcmp(names[i],configs[i]->name) || strcmp(units[i],configs[i]->suffix)) {
       extraMinusValues[i]=extraMinus;
       strlcpy(numbers[i],formatted,sizeof(numbers[i]));

@@ -36,7 +36,7 @@ const weatherUnits={
   openMeteo:{temperature_2m:["°C","temperature"],wind_speed_10m:["km/h","wind"],snowfall:["cm","snow"]},
 };
 const requests=[];let config={ok:true,unitProfile:"metric",weatherUnits,controlSecret:'test-notification-secret',language:'cs',dataSource:'open-meteo',leftSide:{},rightSide:{},metricA:{},metricB:{},dayBrightness:80,nightBrightness:10,clockStyle:'digital',timeFont:'barlow',saveConfirmationId:''};let saves=0,active=0,maxActive=0,saveMode="ok";
-await page.route('**/api/**',async route=>{const req=route.request(),url=new URL(req.url());if(url.pathname==='/')return route.fulfill({contentType:'text/html',headers:{'Content-Encoding':'gzip'},body:compressedHtml});if(url.pathname==='/ui-language.js')return route.fulfill({contentType:'text/javascript',headers:{'Content-Encoding':'gzip'},body:compressedLocalization});let data={ok:true};if(url.pathname.endsWith('/notification')){notifications.push(JSON.parse(req.postData()));assert(req.headers()['content-type'].includes('application/json'));await new Promise(r=>setTimeout(r,150));return route.fulfill({status:notificationStatus,contentType:'application/json',body:JSON.stringify(notificationStatus===200?{ok:true}:{ok:false,message:'Displej je vypnutý.'})})}if(url.pathname==='/api/alarms/enabled'){const body=Object.fromEntries(new URLSearchParams(req.postData()));assert.deepEqual(Object.keys(body),['enabled']);alarmToggles.push(body);await new Promise(r=>setTimeout(r,150));if(alarmToggleStatus!==200)return route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({ok:false,message:'Stav budíku se nepodařilo uložit.'})});config.alarmsEnabled=body.enabled==='1';return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,alarmsEnabled:config.alarmsEnabled,alarmNext:'test'})});}if(url.pathname==='/api/config'){if(req.method()==='POST'){saves++;const body=Object.fromEntries(new URLSearchParams(req.postData()));assert(Buffer.byteLength(body.openMeteoCity)<64,'city exceeds firmware buffer');config={...config,...body,alarms:JSON.parse(body.alarms||"[]"),alarmsEnabled:config.alarmsEnabled!==false,forecastTemperatureEntityId:body.forecastTemperatureEntity??config.forecastTemperatureEntityId,use12HourFormat:body.use12HourFormat==="1",useFahrenheit:body.unitProfile?body.unitProfile==="american":!!config.useFahrenheit,automaticDayNight:body.automaticDayNight==="1",automaticRadarRotation:body.automaticRadarRotation==="1"};for(const side of ["left","right"]){if(body[side+"Preset"]==="auto"){config[side+"Side"]={...config[side+"Side"],preset:"auto",custom:false,name:body[side+"Name"],suffix:""};}}if(saveMode==="lost")return route.abort("failed");if(saveMode==="wrong")config.saveConfirmationId="different";}data=config;}else if(url.pathname.endsWith('/preview')){active++;maxActive=Math.max(maxActive,active);requests.push({url:url.pathname,data:Object.fromEntries(new URLSearchParams(req.postData()))});await new Promise(r=>setTimeout(r,240));active--;}else if(url.pathname==='/api/update-status'){await new Promise(r=>setTimeout(r,2500));data={ok:true,currentVersion:'test',state:'current'};}return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});});
+await page.route('**/api/**',async route=>{const req=route.request(),url=new URL(req.url());if(url.pathname==='/')return route.fulfill({contentType:'text/html',headers:{'Content-Encoding':'gzip'},body:compressedHtml});if(url.pathname==='/ui-language.js')return route.fulfill({contentType:'text/javascript',headers:{'Content-Encoding':'gzip'},body:compressedLocalization});let data={ok:true};if(url.pathname.endsWith('/notification')){notifications.push(JSON.parse(req.postData()));assert(req.headers()['content-type'].includes('application/json'));await new Promise(r=>setTimeout(r,150));return route.fulfill({status:notificationStatus,contentType:'application/json',body:JSON.stringify(notificationStatus===200?{ok:true}:{ok:false,message:'Displej je vypnutý.'})})}if(url.pathname==='/api/alarms/enabled'){const body=Object.fromEntries(new URLSearchParams(req.postData()));assert.deepEqual(Object.keys(body),['enabled']);alarmToggles.push(body);await new Promise(r=>setTimeout(r,150));if(alarmToggleStatus!==200)return route.fulfill({status:500,contentType:'application/json',body:JSON.stringify({ok:false,message:'Stav budíku se nepodařilo uložit.'})});config.alarmsEnabled=body.enabled==='1';return route.fulfill({contentType:'application/json',body:JSON.stringify({ok:true,alarmsEnabled:config.alarmsEnabled,alarmNext:'test'})});}if(url.pathname==='/api/config'){if(req.method()==='POST'){saves++;const body=Object.fromEntries(new URLSearchParams(req.postData()));assert(Buffer.byteLength(body.openMeteoCity)<64,'city exceeds firmware buffer');config={...config,...body,alarms:JSON.parse(body.alarms||"[]"),alarmsEnabled:config.alarmsEnabled!==false,forecastTemperatureEntityId:body.forecastTemperatureEntity??config.forecastTemperatureEntityId,use12HourFormat:body.use12HourFormat==="1",useFahrenheit:body.unitProfile?body.unitProfile==="american":!!config.useFahrenheit,automaticDayNight:body.automaticDayNight==="1",automaticRadarRotation:body.automaticRadarRotation==="1",radarHatching:body.radarHatching==="1"};for(const side of ["left","right"]){if(body[side+"Preset"]==="auto"){config[side+"Side"]={...config[side+"Side"],preset:"auto",custom:false,name:body[side+"Name"],suffix:""};}}if(saveMode==="lost")return route.abort("failed");if(saveMode==="wrong")config.saveConfirmationId="different";}data=config;}else if(url.pathname.endsWith('/preview')){active++;maxActive=Math.max(maxActive,active);requests.push({url:url.pathname,data:Object.fromEntries(new URLSearchParams(req.postData()))});await new Promise(r=>setTimeout(r,240));active--;}else if(url.pathname==='/api/update-status'){await new Promise(r=>setTimeout(r,2500));data={ok:true,currentVersion:'test',state:'current'};}return route.fulfill({contentType:'application/json',body:JSON.stringify(data)});});
 const start=Date.now();await page.goto(origin+'/');await page.locator('#configForm').waitFor({state:'visible'});assert(Date.now()-start<2400,'form blocked by firmware');
 console.log('form visible before delayed firmware status');console.log(await page.title());
 await page.locator('[data-tab="display"]').click();
@@ -57,6 +57,14 @@ await page.locator('#analogBackgroundColor').fill('#000000');await page.locator(
 assert.equal(requests.filter(r=>r.url==='/api/clock-appearance/preview').at(-1).data.analogBackgroundColor,'#000000');
 await page.evaluate(()=>saveConfiguration());assert.equal(config.analogBackgroundColor,'#000000');assert.equal(await page.locator('#analogBackgroundColor').inputValue(),'#000000');
 const unitProfile=page.locator('#unitProfile');
+const separator=page.locator('#decimalSeparator');
+assert.equal(await separator.inputValue(),'auto');
+assert.deepEqual(await separator.locator('option').allTextContents(),
+  ['Automaticky podle jazyka','Čárka (23,5)','Tečka (23.5)']);
+await separator.selectOption('dot');
+await page.evaluate(()=>flushPreviews());
+assert.deepEqual(requests.at(-1),{url:'/api/clock-appearance/preview',data:{compact:'1',decimalSeparator:'dot'}});
+assert.equal(config.decimalSeparator,'auto');
 assert.equal(await unitProfile.inputValue(),'metric');
 await unitProfile.selectOption('american');
 await page.evaluate(()=>flushPreviews());
@@ -64,15 +72,34 @@ const profilePreview=requests.filter(r=>r.url==='/api/clock-appearance/preview')
 assert.deepEqual(profilePreview.data,{compact:'1',unitProfile:'american'});
 await page.evaluate(()=>saveConfiguration());
 assert.equal(config.useFahrenheit,true);
+assert.equal(config.decimalSeparator,'dot');
+assert.equal(await separator.inputValue(),'dot');
 assert.equal(await unitProfile.inputValue(),'american');
 await page.locator('input[name="clockStyle"][value="retro-lcd"]').check();
 assert(await unitProfile.isVisible());
+assert(await separator.isVisible());
+await separator.selectOption('comma');
 await unitProfile.selectOption('metric');
 await page.evaluate(()=>flushPreviews());
 assert.equal(requests.filter(r=>r.url==='/api/clock-appearance/preview'&&r.data.clockStyle).at(-1).data.clockStyle,'retro-lcd');
 assert.equal(requests.filter(r=>r.url==='/api/clock-appearance/preview'&&r.data.unitProfile).at(-1).data.unitProfile,'metric');
 await page.evaluate(()=>saveConfiguration());
 assert.equal(config.useFahrenheit,false);
+assert.equal(config.decimalSeparator,'comma');
+assert.equal(await separator.inputValue(),'comma');
+// A refreshed page follows the live preview, a legacy config has no separator.
+await page.evaluate(state=>applyAppearanceState({...state,activeDecimalSeparator:"dot"}),config);
+assert.equal(await separator.inputValue(),'dot');
+assert(await page.evaluate(()=>appearancePreviewDirty));
+await page.evaluate(state=>{
+  delete state.decimalSeparator;
+  applyAppearanceState(state);
+},config);
+assert.equal(await separator.inputValue(),'auto');
+await page.evaluate(state=>applyAppearanceState(state),config);
+await separator.selectOption('auto');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.decimalSeparator,'auto');
 // Read temperature bounds in the selected unit and submit them in their source units.
 const previousConfig=config;
 config={...config,unitProfile:"american",useFahrenheit:true,dataSource:"home-assistant",homeAssistantUrl:"http://synthetic.invalid",
@@ -215,6 +242,9 @@ assert.equal(await page.locator('#automaticRadarRotation').isDisabled(),false);
 await page.evaluate(()=>applyDeviceLanguage('en'));await page.waitForTimeout(150);
 assert(await page.getByText('Show forecast for',{exact:true}).isVisible());
 assert(await page.getByText('Weather units',{exact:true}).isVisible());
+assert(await page.getByText('Decimal separator',{exact:true}).isVisible());
+assert.deepEqual(await separator.locator('option').allTextContents(),
+  ['Automatic by language','Comma (23,5)','Dot (23.5)']);
 await page.screenshot({path:'/tmp/clock-web-desktop-'+Date.now()+'.png'});
 await page.setViewportSize({width:390,height:844});await page.screenshot({path:'/tmp/clock-web-mobile-'+Date.now()+'.png'});
 assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
@@ -251,15 +281,16 @@ console.log('long UTF-8 location label saves with exact coordinates and timezone
 
 // Slovak location chooses SHMU without overwriting the saved Czech source.
 await page.evaluate(()=>{applyDeviceLanguage('cs');document.getElementById('radarSource').value='1';chooseOpenMeteoLocation({name:'Bratislava',country_code:'SK',latitude:48.1486,longitude:17.1077,timezone:'Europe/Bratislava'});});
+await page.setViewportSize({width:1360,height:1000});
 await page.locator('[data-tab="radar"]').click();
 assert(await page.locator('#radarSettingsContent').isVisible());
 assert(await page.locator('#radarSlovakSource').isVisible());
 assert.equal(await page.locator('#radarSource').isVisible(),false);
 assert.equal(await page.locator('[data-radar-radius="0"]').innerText(),'SK');
 assert.equal(await page.locator('#radarSource').inputValue(),'1');
-await page.locator('#tab-radar').screenshot({path:'/private/tmp/sk-radar-web-desktop.png'});
+await page.locator('#tab-radar').screenshot({path:'/private/tmp/sk-radar-web-desktop.png',style:'header,.tab-nav,.footer{visibility:hidden!important}'});
 await page.setViewportSize({width:390,height:844});
-await page.locator('#tab-radar').screenshot({path:'/private/tmp/sk-radar-web-mobile.png'});
+await page.locator('#tab-radar').screenshot({path:'/private/tmp/sk-radar-web-mobile.png',style:'header,.tab-nav,.footer{visibility:hidden!important}'});
 await page.evaluate(()=>{chooseOpenMeteoLocation({name:'Brno',country_code:'CZ',latitude:49.1951,longitude:16.6068,timezone:'Europe/Prague'});});
 assert(await page.locator('#radarSource').isVisible());
 assert.equal(await page.locator('#radarSlovakSource').isVisible(),false);
@@ -267,7 +298,95 @@ assert.equal(await page.locator('#radarSource').inputValue(),'1');
 await page.evaluate(()=>{chooseOpenMeteoLocation({name:'Wien',country_code:'AT',latitude:48.2,longitude:16.3,timezone:'Europe/Vienna'});});
 assert(await page.locator('#radarUnavailable').isVisible());
 assert.equal(await page.locator('#radarSettingsContent').isVisible(),false);
+const radarMode=page.locator('#radarMode');
+assert(await radarMode.isVisible());
+assert.equal(await radarMode.inputValue(),'auto');
+await page.evaluate(()=>chooseOpenMeteoLocation({name:'Jelenia Góra',country_code:'PL',latitude:50.89973,longitude:15.72899,timezone:'Europe/Warsaw'}));
+await page.evaluate(()=>saveConfiguration());
+assert(await page.locator('#radarUnavailable').isVisible());
+const radarPreviews=[];
+let liveRadius=0;
+await page.route('**/api/radar/*',async route=>{
+  const req=route.request();
+  if(req.method()==='POST'){
+    liveRadius=Number(new URLSearchParams(req.postData()).get('radiusKm'));
+    radarPreviews.push(liveRadius);
+  }
+  await route.fulfill({json:{ok:true,available:config.radarMode==='chmi',savedRadiusKm:Number(config.radarRadiusKm),activeRadiusKm:liveRadius}});
+});
+await radarMode.selectOption('chmi');
+assert(await page.locator('#radarSettingsContent').isVisible());
+const radarHatching=page.locator('#radarHatching');
+assert.equal(await radarHatching.isChecked(),false);
+await page.locator('label[for="radarHatching"]').click();
+assert(await radarHatching.isChecked());
+assert(await page.locator('#radarSource').isVisible());
+assert.equal(await page.locator('#radarSource').inputValue(),'1');
+assert.equal(await page.locator('[data-radar-radius="0"]').innerText(),'ČR');
+await page.locator('[data-radar-radius="50"]').click();
+await page.evaluate(()=>refreshRadarRangeState(true));
+assert.deepEqual(radarPreviews,[]);
+assert.equal(await page.locator('#radarRadiusKm').inputValue(),'50');
+assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.radarMode,'chmi');
+assert.equal(config.radarHatching,true);
+assert(await radarHatching.isChecked());
+assert.equal(config.radarRadiusKm,'50');
+assert.equal(config.openMeteoCountry,'PL');
+assert.equal(config.timeZone,'Europe/Warsaw');
+assert.equal(Number(config.openMeteoLatitude),50.89973);
+assert.equal(Number(config.openMeteoLongitude),15.72899);
+assert.equal(await radarMode.inputValue(),'chmi');
+await page.locator('[data-radar-radius="25"]').click();
+await page.waitForFunction(()=>document.getElementById('radarRadiusKm').value==='25');
+assert.deepEqual(radarPreviews,[25]);
+await radarMode.selectOption('shmu');
+assert(await page.locator('#radarSlovakSource').isVisible());
+assert.equal(await page.locator('[data-radar-radius="0"]').innerText(),'SK');
+await page.evaluate(()=>chooseOpenMeteoLocation({name:'Sydney',country_code:'AU',latitude:-33.86,longitude:151.21,timezone:'Australia/Sydney'}));
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.radarMode,'shmu');
+assert.equal(config.radarHatching,true);
+assert(await radarHatching.isChecked());
+assert(await page.locator('#radarSlovakSource').isVisible());
+assert.equal(await page.locator('#radarSource').inputValue(),'1');
+await page.evaluate(()=>applyDeviceLanguage('en'));
+assert.equal(await page.locator('label[for="radarMode"]').innerText(),'Radar selection');
+assert.equal(await page.locator('label[for="radarHatching"]').innerText(),'Hatch areas without data');
+assert.equal(await page.locator('#radarMode option[value="shmu"]').textContent(),'SHMU – Slovakia');
+await page.evaluate(()=>applyDeviceLanguage('cs'));
+await page.locator('label[for="radarHatching"]').click();
+assert.equal(await radarHatching.isChecked(),false);
 await page.evaluate(()=>{chooseOpenMeteoLocation({name:'Brno',country_code:'CZ',latitude:49.1951,longitude:16.6068,timezone:'Europe/Prague'});});
+assert(await page.locator('#radarSlovakSource').isVisible());
+await radarMode.selectOption('off');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.radarMode,'off');
+assert.equal(config.radarHatching,false);
+assert(await radarMode.isVisible());
+assert(await page.locator('#radarDisabled').isVisible());
+assert.equal(await page.locator('#radarSettingsContent').isVisible(),false);
+assert(await page.locator('#radarDisplaySeconds').evaluate(el=>el.parentElement.classList.contains('hidden')));
+await radarMode.selectOption('auto');
+assert(await page.locator('#radarSource').isVisible());
+assert.equal(await page.locator('#radarSource').inputValue(),'1');
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.radarMode,'auto');
+assert.equal(await radarHatching.isChecked(),false);
+// A legacy JSON restore must clear both settings even on a configured clock.
+const legacyRadarConfig={...config};
+delete legacyRadarConfig.radarMode;
+delete legacyRadarConfig.radarHatching;
+await radarMode.selectOption('chmi');
+await page.locator('label[for="radarHatching"]').click();
+await page.evaluate(()=>saveConfiguration());
+assert.equal(config.radarHatching,true);
+await page.evaluate(cfg=>importLegacyBackup({config:cfg}),legacyRadarConfig);
+assert.equal(config.radarMode,'auto');
+assert.equal(config.radarHatching,false);
+assert.equal(await radarHatching.isChecked(),false);
+console.log('PASS: auto, manual CHMI/SHMU, off, optional hatching, foreign location, persisted range, previews and localization');
 await page.setViewportSize({width:1360,height:1000});
 
 // Notification tester: independent form, matching JSON/URL, delivery and errors.

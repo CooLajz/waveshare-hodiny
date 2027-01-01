@@ -1,7 +1,10 @@
 #pragma once
 
+#include "ClockNumberFormat.h"
 #include <cmath>
 #include <algorithm>
+#include <cstdio>
+#include <cstring>
 
 inline float retroLcdProgressPercent(float value, float minimum, float maximum) {
   if (!std::isfinite(value) || !std::isfinite(minimum) || !std::isfinite(maximum) || minimum >= maximum) return NAN;
@@ -10,30 +13,25 @@ inline float retroLcdProgressPercent(float value, float minimum, float maximum) 
 }
 
 
-#include <algorithm>
-#include <cmath>
-#include <cstdio>
-#include <cstring>
-
 // Mínus obsadí poslední volnou pozici před číslem; mimo číslice je jen při zaplnění všech pozic.
 // Přesah po zaokrouhlení a nedostupná data zobrazíme pomlčkami, nikdy ořezem.
 inline void retroLcdFormatValue(char *out, size_t capacity, float value,
-                                unsigned places, unsigned decimals, bool *extraMinus = nullptr) {
+                                unsigned places, unsigned decimals, bool *extraMinus = nullptr,
+                                char separator = '.') {
   if (extraMinus) *extraMinus = false;
   places = std::max(1U, std::min(4U, places));
   decimals = std::min(2U, decimals);
   const size_t length = places + (decimals ? decimals + 1 : 0);
   if (capacity <= length) { if (capacity) out[0] = '\0'; return; }
   std::memset(out, '-', length);
-  if (decimals) out[places] = '.';
+  if (decimals) out[places] = separator;
   out[length] = '\0';
   if (!std::isfinite(value) || std::fabs(value) >= 10000000) return;
   char formatted[32];
-  std::snprintf(formatted, sizeof(formatted), "%.*f", static_cast<int>(decimals), std::fabs(value));
-  const char *dot = std::strchr(formatted, '.');
-  const size_t integerLength = dot ? static_cast<size_t>(dot - formatted) : std::strlen(formatted);
+  const char *point = formatClockNumber(formatted, sizeof(formatted), std::fabs(value), decimals, separator);
+  const size_t integerLength = point ? static_cast<size_t>(point - formatted) : std::strlen(formatted);
   if (integerLength > places) return;
-  const bool negative = value < 0 && std::strspn(formatted, "0.") != std::strlen(formatted);
+  const bool negative = value < 0 && std::strspn(formatted, "0.,") != std::strlen(formatted);
   const size_t padding = places - integerLength;
   std::memset(out, ' ', padding);
   std::memcpy(out + padding, formatted, std::strlen(formatted) + 1);

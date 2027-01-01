@@ -11,7 +11,7 @@ Restart vždy obnoví uložený typ hodin.
 - Čas a datum vycházejí ze stejného lokálního času jako původní ciferník.
 - Číslice a den jsou kreslené sedmi a čtrnácti segmenty, včetně zhasnutého podkresu.
 - Levá a pravá hodnota LCD si nezávisle vybírají levou, pravou, spodní A nebo spodní B hodnotu, včetně názvu, jednotky a přesnosti.
-- Přímo v nastavení Retro LCD mají levá a pravá strana volbu 1–4 míst před desetinnou tečkou
+- Přímo v nastavení Retro LCD mají levá a pravá strana volbu 1–4 míst před desetinným oddělovačem
   (mínus využije volnou pozici, při zaplnění číslic má segment navíc), výchozí 3 pro A a 4 pro B. Desetinná místa
   se přidávají podle stávající přesnosti. Neobsazené pozice zůstávají zhasnuté,
   při nedostupnosti nebo přesahu po zaokrouhlení se zobrazí pomlčky. Pozice
@@ -39,7 +39,7 @@ is disabled (default). A finite minimum and maximum define its range; maximum mu
 exceed minimum. Values outside the range clamp to empty/full. The face shows only
 the name and unit below the blocks, without numeric limits or the current value.
 Missing data adds dashes to the caption and leaves all blocks inactive.
-Each LCD side has 1–4 positions in the Retro LCD settings before the decimal point,
+Each LCD side has 1–4 positions in the Retro LCD settings before the decimal separator,
 with a minus in the last free position, or an extra full-width middle segment when all digit positions are occupied (defaults 3/4). Existing decimal precision adds fractional
 positions. Overflow and missing values display dashes instead of truncated
 numbers. Digit and unit positions stay fixed for a given configuration.

@@ -16,6 +16,12 @@ int main() {
   settingsStoreTestReset();
   assert(settingsStoreBegin());
 
+  ClockConfig fresh;
+  assert(clockConfigLoad(fresh));
+  assert(fresh.radarMode == CLOCK_RADAR_AUTO);
+  assert(!fresh.radarHatching);
+  assert(clockConfigEffectiveRadarMode(fresh) == CLOCK_RADAR_CHMI);
+
   ClockAppearanceConfig appearance;
   assert(clockAppearanceLoad(appearance));
   assert(!appearance.analogTintedDialEnabled);
@@ -98,18 +104,26 @@ int main() {
 
   ClockConfig defaults;
   assert(clockConfigLoad(defaults));
+  assert(defaults.radarMode == CLOCK_RADAR_AUTO);
+  assert(clockConfigSchemaSupported(33) && clockConfigSchemaSupported(34));
+  assert(!clockConfigSchemaSupported(23) && !clockConfigSchemaSupported(35));
   assert(defaults.automaticFirmwareUpdate);
   assert(defaults.firmwareUpdateMinuteOfDay == 250);
   for (bool enabled : {false, true}) {
-    for (const auto schema : {20, 24, 25, 26, 27, 28, 29, 30, 31, 32}) {
+    for (const auto schema : {20, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33}) {
       ClockConfig old;
       clockConfigApplyDefaults(old);
       old.schemaVersion = schema;
       old.automaticFirmwareUpdate = enabled;
+      old.radarMode = 0xff; // Previously reserved, even nonzero bytes must migrate to auto.
+      old.radarHatching = 0xff;
+      old.radarSource = CLOCK_RADAR_SOURCE_MAX_Z_MASKED;
+      old.alarms.entries[1] = {421, 31, 1};
       if (schema >= 31) old.firmwareUpdateMinuteOfDay = 754;
       const size_t size = schema == 20 ? 2096 : schema <= 26 ? 2108 :
                           schema == 27 ? 2452 : schema == 28 ? 2688 :
-                          schema == 29 ? 2752 : schema == 30 ? 2884 : schema == 31 ? 2888 : 2892;
+                          schema == 29 ? 2752 : schema == 30 ? 2884 : schema == 31 ? 2888 :
+                          schema == 32 ? 2892 : 2952;
       std::vector<uint8_t> record(size + 12);
       uint32_t magic = 0x57484346, version = schema, checksum = 2166136261u;
       memcpy(record.data(), &magic, 4);
@@ -121,9 +135,29 @@ int main() {
       assert(clockConfigDecodeRecord(record.data(), record.size(), migrated));
       assert(migrated.automaticFirmwareUpdate == enabled);
       assert(migrated.alarms.enabled == 1);
-      for (const auto &alarm : migrated.alarms.entries) assert(!alarm.enabled && !alarm.days);
+      if (schema == 33) assert(!memcmp(&old.alarms, &migrated.alarms, sizeof(AlarmSettings)));
+      else for (const auto &alarm : migrated.alarms.entries) assert(!alarm.enabled && !alarm.days);
       assert(migrated.firmwareUpdateMinuteOfDay == (schema >= 31 ? 754 : 250));
-      assert(migrated.radarSource == CLOCK_RADAR_SOURCE_MAX_Z);
+      assert(migrated.radarMode == CLOCK_RADAR_AUTO);
+      assert(!migrated.radarHatching);
+      assert(migrated.radarSource == (schema >= 32 ? CLOCK_RADAR_SOURCE_MAX_Z_MASKED : CLOCK_RADAR_SOURCE_MAX_Z));
+      SettingsPreferences stored;
+      assert(stored.begin("clock-config", false));
+      assert(stored.putBytes("config", record.data(), record.size()) == record.size());
+      ClockConfig afterUpgrade;
+      assert(clockConfigLoad(afterUpgrade));
+      assert(afterUpgrade.radarMode == CLOCK_RADAR_AUTO);
+      assert(!afterUpgrade.radarHatching);
+      assert(afterUpgrade.radarSource == migrated.radarSource);
+      settingsStoreTestReset();
+      assert(settingsStoreBegin());
+      assert(clockConfigLoad(afterUpgrade));
+      assert(afterUpgrade.schemaVersion == CLOCK_CONFIG_SCHEMA_VERSION);
+      assert(afterUpgrade.radarMode == CLOCK_RADAR_AUTO);
+      assert(!afterUpgrade.radarHatching);
+      assert(!memcmp(&afterUpgrade.alarms, &migrated.alarms, sizeof(AlarmSettings)));
+      record[8 + 100] ^= 1;
+      assert(!clockConfigDecodeRecord(record.data(), record.size(), migrated));
     }
     for (uint16_t minute : {0, 250, 754, 1439}) {
       defaults.automaticFirmwareUpdate = enabled;
@@ -149,21 +183,37 @@ int main() {
   for (uint8_t country : {CLOCK_LOCATION_COUNTRY_CZECHIA, CLOCK_LOCATION_COUNTRY_OTHER, CLOCK_LOCATION_COUNTRY_SLOVAKIA}) {
     defaults.openMeteoCountry = country;
     defaults.radarSource = CLOCK_RADAR_SOURCE_MAX_Z_MASKED;
-    assert(clockConfigSave(defaults));
-    settingsStoreTestReset();
-    assert(settingsStoreBegin());
-    ClockConfig loaded;
-    assert(clockConfigLoad(loaded));
-    assert(loaded.openMeteoCountry == country);
-    assert(clockConfigRadarAvailable(loaded) == (country != CLOCK_LOCATION_COUNTRY_OTHER));
-    assert(clockConfigEffectiveRadarSource(loaded) == (country == CLOCK_LOCATION_COUNTRY_SLOVAKIA ? CLOCK_RADAR_SOURCE_SHMU : CLOCK_RADAR_SOURCE_MAX_Z_MASKED));
-    assert(loaded.radarSource == CLOCK_RADAR_SOURCE_MAX_Z_MASKED);
+    for (auto mode : {CLOCK_RADAR_AUTO, CLOCK_RADAR_CHMI, CLOCK_RADAR_SHMU, CLOCK_RADAR_OFF}) {
+      defaults.radarMode = mode;
+      defaults.radarHatching = mode == CLOCK_RADAR_CHMI || mode == CLOCK_RADAR_SHMU;
+      assert(clockConfigSave(defaults));
+      settingsStoreTestReset();
+      assert(settingsStoreBegin());
+      ClockConfig loaded;
+      assert(clockConfigLoad(loaded));
+      assert(loaded.radarMode == mode && loaded.openMeteoCountry == country);
+      assert(loaded.radarHatching == defaults.radarHatching);
+      const auto automatic = country == CLOCK_LOCATION_COUNTRY_CZECHIA ? CLOCK_RADAR_CHMI :
+                             country == CLOCK_LOCATION_COUNTRY_SLOVAKIA ? CLOCK_RADAR_SHMU : CLOCK_RADAR_OFF;
+      const auto effective = mode == CLOCK_RADAR_AUTO ? automatic : mode;
+      assert(clockConfigEffectiveRadarMode(loaded) == effective);
+      assert(clockConfigRadarAvailable(loaded) == (effective != CLOCK_RADAR_OFF));
+      assert(clockConfigEffectiveRadarSource(loaded) == (effective == CLOCK_RADAR_SHMU ?
+             CLOCK_RADAR_SOURCE_SHMU : CLOCK_RADAR_SOURCE_MAX_Z_MASKED));
+      assert(loaded.radarSource == CLOCK_RADAR_SOURCE_MAX_Z_MASKED);
+    }
   }
+  defaults.radarMode = 4;
+  assert(!clockConfigValidate(defaults));
+  defaults.radarMode = CLOCK_RADAR_AUTO;
+  defaults.radarHatching = 2;
+  assert(!clockConfigValidate(defaults));
+  defaults.radarHatching = 0;
   defaults.openMeteoCountry = CLOCK_LOCATION_COUNTRY_CZECHIA;
   defaults.radarSource = 2;
   assert(!clockConfigValidate(defaults));
   defaults.radarSource = CLOCK_RADAR_SOURCE_MAX_Z;
-  puts("PASS: radar source migration, persistence and invalid source rejection");
+  puts("PASS: radar modes x location, schema migration, persistence and invalid selections");
   defaults.firmwareUpdateMinuteOfDay = 1440;
   assert(!clockConfigValidate(defaults));
   puts("PASS: fresh defaults, legacy update preferences and custom time persistence");

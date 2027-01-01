@@ -2,6 +2,8 @@
 
 #include <Arduino.h>
 
+struct ClockConfig;
+
 constexpr uint16_t CHMI_RADAR_WIDTH = 480;
 constexpr uint16_t CHMI_RADAR_HEIGHT = 480;
 
@@ -11,6 +13,7 @@ struct ChmiRadarSnapshot {
   uint32_t completedAnimationCycles = 0;
   bool loading = false;
   bool ready = false;
+  bool readyForRotation = false;
   bool fullPreparationInProgress = false;
   bool latestFrame = false;
   uint8_t currentFrameNumber = 0;
@@ -56,10 +59,7 @@ void chmiRadarServiceBegin();
 void chmiRadarServiceHoldPlayback(bool hold);
 void chmiRadarServicePrepareForFirmwareUpdate();
 void chmiRadarServiceSetActive(bool visible, bool backgroundRefresh,
-                               float latitude, float longitude,
-                               uint16_t radiusKm, uint8_t frameCount,
-                               uint8_t mapOpacity, uint8_t pauseSeconds,
-                               uint8_t source);
+                               const ClockConfig &config);
 void chmiRadarServiceSetRedNightMode(bool enabled);
 void chmiRadarServiceSnapshot(ChmiRadarSnapshot &snapshot);
 void chmiRadarServiceDiagnostics(ChmiRadarDiagnostics &diagnostics);

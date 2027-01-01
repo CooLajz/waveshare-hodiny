@@ -67,7 +67,8 @@ pozicích 12, 3, 6 a 9 hodin.
   vodorovně mezi hodinami a radarem, s aktuálním počasím uprostřed;
   dostupná také při použití Home Assistantu; automatické střídání má samostatné
   délky pro hodiny, předpověď a radar (0 = vynechat, všechny 0 = bez přepínání),
-- volbu zdroje meteoradaru MAX Z (původní, výchozí) nebo MAX Z s maskou; maska zesvětluje oblasti, kde srážky pravděpodobně nedopadají na zem,
+- automatický nebo ruční výběr meteoradaru ČHMÚ či SHMÚ a možnost radar vypnout,
+- u ČHMÚ volbu MAX Z (výchozí) nebo MAX Z s maskou, která zesvětluje oblasti, kde srážky pravděpodobně nedopadají na zem,
 - srážkový radar ČHMÚ/SHMÚ s mapou ČR nebo Slovenska, městy a 1 až 15 snímky (SK nejvýše 10),
 - rozsahy 25, 50, 100 a 200 km nebo celý stát ovládané svislým gestem swipe,
 - červenou noční paletu radaru se zachováním rozlišení intenzity srážek,
@@ -285,6 +286,12 @@ Pokud název necháte prázdný, zobrazí se název entity z Home Assistantu.
 Nové instalace používají metrický profil. Starší nastavení a zálohy používají
 dosavadní jednotky, dokud nezvolíte jeden z profilů.
 
+Vedle jednotek počasí najdete **Desetinný oddělovač**. Výchozí volba
+**Automaticky podle jazyka** zobrazí v češtině například `23,5` a v angličtině
+`23.5`. Čárku nebo tečku můžete zvolit i ručně pro všechny hodnoty na
+cifernících i v předpovědi. Změnu uvidíte hned, trvale ji potvrdíte tlačítkem
+**Uložit**. Při obnově starší zálohy se oddělovač řídí jazykem hodin.
+
 Retro LCD nabízí přepínač **Pevné pozice dne** (výchozí vypnuto): sedm pozic
 v češtině a devět v angličtině, s pohaslými znaky kolem kratších názvů.
 Vypnutí vrací přesně centrovaný název bez okolních pozic.
@@ -345,7 +352,7 @@ Nahrávání probíhá v dialogu s procenty a upozorněním na dočasně černý
 
 Předpověď je samostatná obrazovka, nikoli čtvrtý ciferník. Vodorovným swipem
 listujete **Hodiny → Předpověď → Meteoradar → Hodiny**, opačným směrem zpět.
-Mimo ČR a Slovensko se radar vynechá a přepínáte mezi hodinami a předpovědí.
+Při vypnutém radaru nebo v automatickém režimu mimo Česko a Slovensko přepínáte mezi hodinami a předpovědí.
 
 Po obvodu je následujících **12 celých hodin** s teplotou a denní/noční ikonou
 počasí. Barevný vějíř plynule znázorňuje očekávané teploty, radiální čára
@@ -380,31 +387,42 @@ stránku vynechanou automatickým střídáním.
 
 Střídání čeká na Wi-Fi a synchronizovaný čas a pozastaví se v nastavení,
 při vypnutém displeji nebo aktivní notifikaci. Nedostupný či nepřipravený radar
-se dočasně přeskočí, aniž by zastavil střídání hodin a předpovědi. Mimo ČR a Slovensko se
-střídají pouze hodiny a předpověď. Radar svůj rozběhnutý animační cyklus před
+se dočasně přeskočí, aniž by zastavil střídání hodin a předpovědi. Radar svůj rozběhnutý animační cyklus před
 přechodem dokončí, takže jeho nastavená doba je minimum.
 
 ### Meteoradar ČHMÚ a SHMÚ
 
-Podle země uložené polohy se automaticky vybírá mapa a zdroj: `CZ` používá
-otevřený kompozit MAX_Z ČHMÚ (včetně stávající volby maskované varianty), `SK`
-používá SHMÚ ZMAX. Pro zpracování a načítání radarových dat
-hodiny využívají pomocný server.
-Mapy obou zemí obsahují hranice a města, pohledy 25, 50, 100 a 200 km kolem
-uložené GPS polohy a přehled celého státu. Ovládání, průhlednost mapy,
-noční režim a automatické střídání jsou společné.
+Ve webovém nastavení je vždy dostupná záložka **Meteoradar**. V nabídce
+**Výběr meteoradaru** zvolte režim a klikněte na **Uložit změny**.
+
+| Režim | Chování hodin |
+|---|---|
+| **Automaticky podle polohy** (výchozí) | V Česku se použije ČHMÚ, na Slovensku SHMÚ. V ostatních zemích se radar skryje a snímky se nestahují. |
+| **ČHMÚ – Česko** | Česká mapa a MAX Z nebo MAX Z s maskou pro libovolnou polohu. |
+| **SHMÚ – Slovensko** | Slovenská mapa a ZMAX pro libovolnou polohu. |
+| **Vypnuto** | Hodiny vynechají radar při ručním i automatickém přepínání a zastaví stahování snímků. |
+
+Ruční výběr nemění počasí ani časové pásmo. Například pro město **Jelenia Góra**
+v Polsku ponechte své město a vyberte **ČHMÚ – Česko** a **50 km**.
+Pohledy 25, 50, 100 a 200 km se soustředí na uloženou polohu i za hranicemi.
+Pokud poloha leží zcela mimo mapu zvoleného radaru, hodiny přiblíží střed
+vybrané země a skryjí značku polohy. Přehled celého státu zůstává dostupný.
+Mapy obsahují hranice a města. Pro zpracování a načítání snímků hodiny využívají pomocný server.
+
+Ve výchozím nastavení zůstávají místa bez dat černá. Pokud zapnete
+**Šrafovat oblasti bez dat**, šedé čáry při přiblížení vyznačí místa za okrajem
+české i slovenské mapy. Na slovenské mapě označí také místa s chybějícím měřením.
+Záloha tuto volbu uchovává. Po obnovení starší zálohy bez této volby bude
+šrafování vypnuté.
 
 Slovenský radar podporuje nejvýše 10 snímků. Nastavení 11–15 proto pro SK
-použije 10, česká preference se zachová. Šedé šrafování
-znamená chybějící měření, nikoli nulové srážky. Seznam s nejnovějším měřením
-starším než 30 minut se odmítne; při výpadku zůstane poslední připravená
+použije 10, česká preference se zachová. Seznam s nejnovějším měřením
+starším než 30 minut se odmítne. Při výpadku zůstane poslední připravená
 animace s původními časy a chybovým stavem v diagnostice.
 
-**Po aktualizaci přidávající slovenský radar je u dříve uložené slovenské
-polohy potřeba ve webovém nastavení znovu vyhledat, vybrat a uložit město.**
-Tím se uloží kód země `SK` a zpřístupní slovenský meteoradar. Stačí to provést
-jednou; další aktualizace opakovaný výběr nevyžadují. Pro jiné země se radar nespouští ani nestahuje na pozadí.
-Počasí Open-Meteo a Home Assistant toto omezení nemají.
+Po aktualizaci ze starší verze zůstane výběr automatický. Pokud u dříve
+uložené slovenské polohy chybí kód země `SK`, pro automatickou volbu město
+jednou znovu vyhledejte, vyberte a uložte.
 
 Slovenská radarová data: SHMÚ, [CC BY 4.0](https://opendata.shmu.sk/README.txt).
 Zdrojové snímky se uchovávají v PSRAM,
@@ -433,7 +451,8 @@ vyjadřuje intenzitu srážek a nejslabší odrazy mají zachované čitelné mi
 probíhá z připravené cache, takže přepnutí vzhledu nevyvolá nové stahování ani
 přípravu animace.
 
-Tlačítka rozsahů na webu mění právě zobrazený pohled okamžitě. Modrá označuje
+Při změně radaru nebo polohy můžete rovnou zvolit i rozsah. Změny se projeví
+společně po uložení. U uloženého radaru tlačítka rozsahů mění pohled okamžitě. Modrá označuje
 aktuální rozsah na hodinách a žlutá uložený výchozí rozsah. Do trvalé
 konfigurace se změna zapíše až tlačítkem **Uložit změny**. Rozsah zvolený
 dotykem na displeji zůstává pouze do restartu; po něm se obnoví hodnota
@@ -578,7 +597,7 @@ migruje na schéma 33 bez ztráty nastavení a s prázdným seznamem budíků.
 
 Nastavení otevře dlouhý stisk na hodinách, předpovědi i meteoradaru.
 Vodorovné gesto listuje mezi třemi stránkami; opačný směr prochází zpět.
-Mimo ČR a Slovensko jsou dostupné pouze hodiny a předpověď.
+Pokud je radar vypnutý nebo jej automatická volba skryla, zůstanou dostupné hodiny a předpověď.
 
 Na hodinách swipe nahoru cyklí ciferníky Digitální → Analogový → Retro LCD,
 swipe dolů prochází opačným směrem. Přepnutí je dočasné; po restartu se vrátí

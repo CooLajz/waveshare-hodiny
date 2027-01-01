@@ -39,6 +39,8 @@ constexpr char MASKED_INDEX_URL[] =
 // The worker keeps one source for its entire request, including all downloads.
 uint8_t requestedSource = CLOCK_RADAR_SOURCE_MAX_Z;
 uint8_t workerSource = CLOCK_RADAR_SOURCE_MAX_Z;
+bool requestedHatching = false;
+bool workerHatching = false;
 const char *radarIndexUrl() {
   return workerSource == CLOCK_RADAR_SOURCE_MAX_Z_MASKED ? MASKED_INDEX_URL : INDEX_URL;
 }
@@ -900,6 +902,18 @@ struct MapLabelBox {
   int height;
 };
 
+// Test the data extent, not the country border or the larger Czech PNG.
+bool insideRadarGrid(float latitude, float longitude) {
+  if (slovakSource()) {
+    return latitude >= static_cast<float>(slovakRadarRender::SOUTH) &&
+           latitude <= static_cast<float>(slovakRadarRender::NORTH) &&
+           longitude >= static_cast<float>(slovakRadarRender::WEST) &&
+           longitude <= static_cast<float>(slovakRadarRender::EAST);
+  }
+  return latitude >= LAT_BOTTOM && latitude <= LAT_DATA_TOP &&
+         longitude >= LON_LEFT && longitude <= LON_DATA_RIGHT;
+}
+
 bool mapBoxesOverlap(const MapLabelBox &left, const MapLabelBox &right) {
   return left.x < right.x + right.width && left.x + left.width > right.x &&
          left.y < right.y + right.height && left.y + left.height > right.y;
@@ -981,6 +995,9 @@ void drawMapOverlay(Pixel *buffer, float markerLatitude,
     }
   }
 
+  // A manually selected map may be thousands of kilometres from the device.
+  // Never project an out-of-grid marker or mark the fallback center as home.
+  if (!insideRadarGrid(markerLatitude, markerLongitude)) return;
   int markerX = 0;
   int markerY = 0;
   projectRadarPoint(markerLatitude, markerLongitude, cropX1, cropX2, cropY1,
@@ -1015,7 +1032,7 @@ void radarProjectionBounds(float latitude, float longitude, uint16_t radiusKm,
                            int &cropY2) {
   const uint16_t projectionRadiusKm =
       radiusKm == 0 ? WHOLE_COUNTRY_RADIUS_KM : radiusKm;
-  if (radiusKm == 0) {
+  if (radiusKm == 0 || !insideRadarGrid(latitude, longitude)) {
     latitude = slovakSource() ? 48.70f : WHOLE_COUNTRY_LATITUDE;
     longitude = slovakSource() ? 19.65f : WHOLE_COUNTRY_LONGITUDE;
   }
@@ -1066,6 +1083,25 @@ bool showBaseMap(float latitude, float longitude, uint16_t radiusKm,
   return true;
 }
 
+// The whole-country overview keeps its black margins even when zoomed
+// views mark the edges of the radar grid.
+void hatchOutsideRadarGrid(uint8_t *target, int right, int top) {
+  if (!workerHatching) return;
+  if (sourceX[0] >= 0 && sourceX[CHMI_RADAR_WIDTH - 1] <= right &&
+      sourceY[0] >= top && sourceY[CHMI_RADAR_HEIGHT - 1] < imageHeight) return;
+  const uint8_t gray = encodePreparedColor(0x4208);
+  for (int y = 0; y < CHMI_RADAR_HEIGHT; ++y) {
+    const bool outsideRow = sourceY[y] < top || sourceY[y] >= imageHeight;
+    const int dy = y - CHMI_RADAR_HEIGHT / 2;
+    for (int x = 0; x < CHMI_RADAR_WIDTH; ++x) {
+      if (!outsideRow && sourceX[x] >= 0 && sourceX[x] <= right) continue;
+      const int dx = x - CHMI_RADAR_WIDTH / 2;
+      if ((x + y) % 12 < 2 && dx * dx + dy * dy <= 238 * 238)
+        target[y * CHMI_RADAR_WIDTH + x] = gray;
+    }
+  }
+}
+
 bool decodeSlovakRadar(const uint8_t *data, size_t size, float latitude,
                        float longitude, uint16_t radiusKm, uint8_t opacity,
                        uint8_t *target) {
@@ -1081,6 +1117,7 @@ bool decodeSlovakRadar(const uint8_t *data, size_t size, float latitude,
   for (int x = 0; x < CHMI_RADAR_WIDTH; ++x) sourceX[x] = slovakView.sourceX(x);
   for (int y = 0; y < CHMI_RADAR_HEIGHT; ++y) {
     const int sy = slovakView.sourceY(y);
+    sourceY[y] = sy;
     if (sy < 0 || sy >= 550) continue;
     if (sy != previousY) {
       if (!packed.row(sy, sourceRow)) return false;
@@ -1091,7 +1128,8 @@ bool decodeSlovakRadar(const uint8_t *data, size_t size, float latitude,
       if (dx * dx + dy * dy > 238L * 238L || sourceX[x] < 0 || sourceX[x] >= 800) continue;
       const uint8_t value = sourceRow[sourceX[x]];
       target[y * CHMI_RADAR_WIDTH + x] = value == 255
-          ? ((x + y) % 12 < 2 ? slovakRadarRender::encode(0x4208) : 0) : value;
+          ? (workerHatching && (x + y) % 12 < 2 ? slovakRadarRender::encode(0x4208) : 0)
+          : value;
     }
     if ((y & 31) == 0) { advanceAnimation(millis()); delay(1); }
   }
@@ -1100,6 +1138,7 @@ bool decodeSlovakRadar(const uint8_t *data, size_t size, float latitude,
   lastDecodedLineCount = 550;
   acceptedCompleteDecodeError = false;
   portEXIT_CRITICAL(&stateMux);
+  if (radiusKm) hatchOutsideRadarGrid(target, imageWidth - 1, 0);
   drawMapOverlay(target, latitude, longitude, radiusKm, x1, x2, y1, y2, opacity);
   drawDisplayRing(target);
   return true;
@@ -1152,7 +1191,7 @@ bool decodeRadar(const uint8_t *pngData, size_t pngSize, float latitude,
   dataX1 = slovakSource() ? imageWidth - 1 : longitudeToX(LON_DATA_RIGHT);
   dataY0 = slovakSource() ? 0 : latitudeToY(LAT_DATA_TOP);
   memset(target, 0, RADAR_PIXEL_COUNT);
-  // Pixels outside the source image remain black, including the whole-country view.
+  if (radiusKm) hatchOutsideRadarGrid(target, dataX1, dataY0);
   decodedLineCount = 0;
   decodedLinesSequential = true;
   decodeTarget = target;
@@ -1225,6 +1264,8 @@ bool currentRequest(float &latitude, float &longitude, uint16_t &radiusKm,
                     uint32_t &revision) {
   portENTER_CRITICAL(&stateMux);
   const bool requested = active;
+  // Keep the same setting throughout a batch, including incremental frames.
+  workerHatching = requestedHatching;
   if (requested && workerSource != requestedSource) {
     // Only the worker invalidates cache metadata, after its previous request
     // has finished. Identical timestamps in the two products are not reusable.
@@ -2176,16 +2217,17 @@ void chmiRadarServiceHoldPlayback(bool hold) {
 }
 
 void chmiRadarServiceSetActive(bool requestedVisible, bool backgroundRefresh,
-                               float latitude, float longitude,
-                               uint16_t radiusKm, uint8_t frameCount,
-                               uint8_t mapOpacityValue,
-                               uint8_t pauseSecondsValue, uint8_t source) {
-  frameCount = constrain(frameCount, static_cast<uint8_t>(1),
-                         static_cast<uint8_t>(source == CLOCK_RADAR_SOURCE_SHMU ? slovakRadar::MAX_FRAMES : MAX_ANIMATION_FRAME_COUNT));
-  mapOpacityValue = constrain(mapOpacityValue, static_cast<uint8_t>(0),
-                              static_cast<uint8_t>(100));
-  pauseSecondsValue = constrain(pauseSecondsValue, static_cast<uint8_t>(0),
-                                static_cast<uint8_t>(30));
+                               const ClockConfig &config) {
+  const uint8_t source = clockConfigEffectiveRadarSource(config);
+  const float latitude = config.openMeteoLatitude;
+  const float longitude = config.openMeteoLongitude;
+  const uint16_t radiusKm = config.radarRadiusKm;
+  const uint8_t maxFrames = source == CLOCK_RADAR_SOURCE_SHMU
+      ? slovakRadar::MAX_FRAMES : MAX_ANIMATION_FRAME_COUNT;
+  const uint8_t frameCount = constrain(config.radarFrameCount, 1, maxFrames);
+  const uint8_t mapOpacityValue = constrain(config.radarMapOpacity, 0, 100);
+  const uint8_t pauseSecondsValue = constrain(config.radarPauseSeconds, 0, 30);
+  const bool hatching = config.radarHatching != 0;
   portENTER_CRITICAL(&stateMux);
   const bool sourceChanged = requestedSource != source;
   requestedSource = source;
@@ -2195,8 +2237,18 @@ void chmiRadarServiceSetActive(bool requestedVisible, bool backgroundRefresh,
   const bool projectionChanged =
       fabsf(centerLatitude - latitude) > 0.00001f ||
       fabsf(centerLongitude - longitude) > 0.00001f ||
-      centerRadiusKm != radiusKm || mapOpacity != mapOpacityValue;
+      centerRadiusKm != radiusKm || mapOpacity != mapOpacityValue ||
+      requestedHatching != hatching;
   const bool frameCountChanged = requestedFrameCount != frameCount;
+  // A setting can change while the radar page and background refresh are both
+  // inactive. Do not revive the previous projection on the next manual open.
+  if (projectionChanged || sourceChanged) {
+    ready = false;
+    displayedFrame = -1;
+    frameTime[0] = '\0';
+    activeRadiusKm = radiusKm;
+    ++generation;
+  }
   bool completePngCache = workerSource == requestedSource &&
                           cachedPngCount == requestedFrameCount;
   if (completePngCache) {
@@ -2227,6 +2279,7 @@ void chmiRadarServiceSetActive(bool requestedVisible, bool backgroundRefresh,
   centerRadiusKm = radiusKm;
   requestedFrameCount = frameCount;
   mapOpacity = mapOpacityValue;
+  requestedHatching = hatching;
   pauseSeconds = pauseSecondsValue;
   if (!requestedEnabled && (wasEnabled || sourceChanged)) {
     ++requestRevision;
@@ -2296,6 +2349,9 @@ void chmiRadarServiceSnapshot(ChmiRadarSnapshot &snapshot) {
   snapshot.completedAnimationCycles = completedAnimationCycles;
   snapshot.loading = loading;
   snapshot.ready = ready;
+  // The saved preference can be 15 while SHMU prepares at most 10 frames.
+  snapshot.readyForRotation = active && ready && !loading && !fullPreparationInProgress &&
+                              animationFrameCount == requestedFrameCount;
   snapshot.fullPreparationInProgress = fullPreparationInProgress;
   snapshot.latestFrame =
       ready && displayedFrame >= 0 &&

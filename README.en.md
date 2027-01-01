@@ -74,7 +74,8 @@ a page; all-zero durations leave the current page unchanged even when enabled.
   smooth color scales,
 - static and animated weather icons based on Meteocons,
 - a separate twelve-hour Open-Meteo forecast page with current conditions in the center,
-- selectable MAX Z (original, default) or masked MAX Z radar source; the mask lightens areas where precipitation probably does not reach the ground,
+- automatic or manual CHMI/SHMU radar selection and an option to disable radar,
+- CHMI MAX Z (default) or masked MAX Z, which lightens areas where precipitation probably does not reach the ground,
 - CHMI/SHMU precipitation radar with Czech or Slovak maps, cities and 1–15 frames (SK: at most 10),
 - 25, 50, 100 and 200 km radar ranges plus a full-country view,
 - optional automatic rotation between clock, forecast and radar with independent durations,
@@ -281,6 +282,12 @@ in the selected units. Switching profiles preserves the limits. New
 installations use Metric. Existing settings and backups retain their previous
 units until you select a profile.
 
+**Decimal separator** appears next to **Weather units**. The default,
+**Automatic by language**, displays `23,5` in Czech and `23.5` in English.
+You can also choose a comma or a dot for all readings on the clock faces
+and forecast. The preview updates immediately. Select **Save** to keep the
+change. Restoring an older backup uses the clock language for the separator.
+
 Retro LCD offers **Fixed weekday positions** (disabled by default): seven
 positions in Czech and nine in English, with inactive characters around shorter
 names. Disabling it restores the precisely centered name without surrounding
@@ -344,8 +351,8 @@ the editor when disabled. Uploads show a progress dialog explaining the temporar
 ### Hourly weather forecast
 
 The forecast is a separate page, not a fourth clock face. Swipe horizontally
-through **Clock → Forecast → Radar → Clock**, or in reverse. Outside Czechia and Slovakia,
-the radar is omitted and you switch between clock and forecast.
+through **Clock → Forecast → Radar → Clock**, or in reverse. When radar is disabled
+or hidden by automatic selection, you switch between clock and forecast.
 
 The next **twelve whole hours** appear around the dial with temperatures and
 day/night weather icons. A smooth temperature-colored fan shows the expected
@@ -380,31 +387,43 @@ open pages excluded from automatic rotation.
 
 Rotation requires Wi-Fi and synchronized time. It pauses in settings, with the
 display switched off or while a notification is active. A loading/unavailable
-radar is temporarily skipped without stalling clock/forecast rotation. Outside
-Czechia and Slovakia, only clock and forecast rotate. Radar finishes its current animation
+radar is temporarily skipped without stalling clock/forecast rotation. Radar finishes its current animation
 cycle before leaving, so its configured duration is a minimum.
 
 ### CHMI and SHMU precipitation radar
 
-The saved location country selects both the map and provider: `CZ` uses the
-open CHMI MAX_Z composite (including the existing masked source option), while
-`SK` uses SHMU ZMAX. The clock uses a supporting server to process and retrieve
-radar data.
-Both maps include national borders and cities, with 25, 50, 100 and 200 km
-views around the saved coordinates and a whole-country view. Controls, map
-opacity, night mode and automatic rotation are shared.
+The **Precipitation radar** tab is always available in web settings.
+Choose a mode under **Radar selection** and save your changes.
+
+| Mode | Clock behavior |
+|---|---|
+| **Automatic by location** (default) | Uses CHMI in Czechia and SHMU in Slovakia. Elsewhere the radar page is hidden and frames are not downloaded. |
+| **CHMI – Czechia** | Czech map with MAX Z or masked MAX Z, regardless of location. |
+| **SHMU – Slovakia** | Slovak map with ZMAX, regardless of location. |
+| **Disabled** | Skips radar during manual navigation and automatic rotation and stops frame downloads. |
+
+Manual selection keeps your weather location and time zone. For example, keep
+**Jelenia Góra** in Poland as your city and select **CHMI – Czechia** and **50 km**.
+The 25, 50, 100 and 200 km views center on your saved location even across the
+border. If your city lies outside the selected radar map, zoomed views use the
+center of the selected country and omit the location marker. The whole-country
+view remains available. Both maps show borders and cities. The clock uses a supporting
+server to process and retrieve radar data.
+
+Areas without data stay black by default. Enable **Hatch areas without data**
+to mark areas beyond the Czech and Slovak radar grids with gray lines in
+zoomed views. On the Slovak map the lines also mark missing observations.
+Backups preserve this setting. Restoring an older backup without this setting
+turns hatching off.
 
 Slovak radar supports at most 10 frames. Settings of 11–15 use 10 for SK
-while preserving the Czech preference. Gray hatching
-means missing observations, not zero precipitation. A manifest whose latest
-measurement is older than 30 minutes is rejected; on failure the last prepared
+while preserving the Czech preference. A manifest whose latest
+measurement is older than 30 minutes is rejected. On failure the last prepared
 animation retains its original timestamps and diagnostics report the error.
 
-**After installing the update that adds Slovak radar, users with a previously
-saved Slovak location must search for, select and save their city again in the
-web settings.** This stores the `SK` country code and enables Slovak radar.
-This is a one-time step; subsequent updates do not require selecting the city again. Other countries do not start the radar or background downloads.
-Open-Meteo weather and Home Assistant are unaffected.
+Upgrading from an older version retains automatic selection. If your previously
+saved Slovak location lacks the `SK` country code, search for your city,
+select it and save it once to enable automatic selection.
 
 Slovak frames use an indexed RGB565 palette matching the SHMU legend, retaining
 one byte per pixel. City positions and raster sampling share pixel-center
@@ -432,7 +451,9 @@ precipitation intensity levels to shades of red. The newest timestamp then uses
 the same red as the other text. Changing the appearance reuses the prepared
 cache and does not download or rebuild the animation.
 
-The web range buttons preview a view immediately. Blue marks the range currently
+When changing provider or location, you can select the range in the same step.
+Save to apply them together. For a saved radar view, range buttons preview
+changes immediately. Blue marks the range currently
 shown on the clock and amber marks the saved default. The preview becomes
 persistent only after saving the configuration. A range selected on the device
 is temporary and the saved web value is restored after a restart.
@@ -540,7 +561,7 @@ occurrence survive restart and encrypted backup/restore. Configuration schema
 
 Long-press on the clock, forecast or radar to open the settings pages.
 Horizontal swipes cycle through clock, forecast and radar; the opposite direction
-cycles back. Outside Czechia and Slovakia, only clock and forecast are available.
+cycles back. If radar is disabled or hidden by automatic selection, only clock and forecast are available.
 On the clock, swiping up cycles Digital → Analog → Retro LCD; swiping down
 cycles in reverse. This is temporary: restart restores the saved clock face.
 With animated transitions enabled, faces slide vertically in the swipe

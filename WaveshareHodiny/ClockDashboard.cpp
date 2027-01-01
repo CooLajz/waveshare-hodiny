@@ -253,6 +253,7 @@ char outsideUnit[16] = "°C";
 char roomUnit[16] = "°C";
 WeatherUnitProfile displayUnitProfile = WeatherUnitProfile::Metric;
 bool displayFahrenheit = false;
+DecimalSeparator decimalSeparatorMode = DecimalSeparator::Automatic;
 uint8_t outsideDecimals = 1;
 uint8_t roomDecimals = 1;
 bool weatherConfigured = false;
@@ -617,6 +618,16 @@ lv_obj_t *makeLabel(lv_obj_t *parent, const lv_font_t *font,
                     lv_color_t color);
 
 bool englishLanguage() { return language == CLOCK_LANGUAGE_ENGLISH; }
+
+char displayDecimalSeparator() {
+  return clockDecimalSeparator(decimalSeparatorMode, englishLanguage());
+}
+
+void applyForecastNumberFormat() {
+  forecastDialSetTemperatureFormat(
+      displayFahrenheit ? TemperatureUnit::Fahrenheit : TemperatureUnit::Celsius,
+      displayDecimalSeparator());
+}
 
 void applyDashboardLanguage() {
   const bool english = englishLanguage();
@@ -1776,14 +1787,7 @@ bool setAnalogValue(lv_obj_t *valueLabel, lv_obj_t *unitLabel, float value,
                     uint8_t decimals, const char *unit, int centerX,
                     int centerY) {
   char valueText[20];
-  if (std::isnan(value)) {
-    strlcpy(valueText, "--", sizeof(valueText));
-  } else {
-    snprintf(valueText, sizeof(valueText), "%.*f", constrain(decimals, 0, 2),
-             value);
-    char *decimalPoint = strchr(valueText, '.');
-    if (decimalPoint != nullptr) *decimalPoint = ',';
-  }
+  formatClockNumber(valueText, sizeof(valueText), value, decimals, displayDecimalSeparator());
   const bool changed = setLabelTextIfChanged(valueLabel, valueText) |
                        setLabelTextIfChanged(unitLabel, unit);
   if (changed) alignAnalogValue(valueLabel, unitLabel, centerX, centerY);
@@ -1794,24 +1798,12 @@ void setAnalogTemperature(lv_obj_t *integerLabel, lv_obj_t *decimalLabel,
                           lv_obj_t *unitLabel, float value, uint8_t decimals,
                           const char *unit, int centerX, int centerY) {
   char integerText[20];
-  char decimalText[8] = "";
-  if (std::isnan(value)) {
-    strlcpy(integerText, "--", sizeof(integerText));
-  } else {
-    char valueText[20];
-    snprintf(valueText, sizeof(valueText), "%.*f", constrain(decimals, 0, 2),
-             value);
-    char *decimalPoint = strchr(valueText, '.');
-    if (decimalPoint != nullptr) {
-      snprintf(decimalText, sizeof(decimalText), ",%s", decimalPoint + 1);
-      *decimalPoint = '\0';
-    }
-    strlcpy(integerText, valueText, sizeof(integerText));
-  }
-
+  char *fraction = formatClockNumber(integerText, sizeof(integerText), value,
+                                     decimals, displayDecimalSeparator());
+  const bool fractionChanged = setLabelTextIfChanged(decimalLabel, fraction ? fraction : "");
+  if (fraction) *fraction = '\0';
   const bool changed = setLabelTextIfChanged(integerLabel, integerText) |
-                       setLabelTextIfChanged(decimalLabel, decimalText) |
-                       setLabelTextIfChanged(unitLabel, unit);
+                       setLabelTextIfChanged(unitLabel, unit) | fractionChanged;
   if (!changed) return;
   lv_obj_update_layout(integerLabel);
   lv_obj_update_layout(decimalLabel);
@@ -1820,7 +1812,7 @@ void setAnalogTemperature(lv_obj_t *integerLabel, lv_obj_t *decimalLabel,
   constexpr int DECIMAL_GAP = 1;
   constexpr int UNIT_GAP = 5;
   const int decimalWidth =
-      decimalText[0] == '\0' ? 0 : lv_obj_get_width(decimalLabel);
+      fraction ? lv_obj_get_width(decimalLabel) : 0;
   const int totalWidth = lv_obj_get_width(integerLabel) + decimalWidth +
                          (decimalWidth > 0 ? DECIMAL_GAP : 0) + UNIT_GAP +
                          lv_obj_get_width(unitLabel);
@@ -2029,22 +2021,11 @@ void setTopValue(DisplayReading reading, uint8_t decimals, int centerX,
                  lv_obj_t *integerLabel, lv_obj_t *decimalLabel,
                  lv_obj_t *unitLabel) {
   char valueText[20];
-  if (std::isnan(reading.value)) {
-    snprintf(valueText, sizeof(valueText), "--");
-  } else {
-    snprintf(valueText, sizeof(valueText), "%.*f", constrain(decimals, 0, 2),
-             reading.value);
-  }
-
-  char *decimalPoint = strchr(valueText, '.');
-  char decimalText[8] = "";
-  if (decimalPoint != nullptr) {
-    snprintf(decimalText, sizeof(decimalText), ",%s", decimalPoint + 1);
-    *decimalPoint = '\0';
-  }
-
+  char *fraction = formatClockNumber(valueText, sizeof(valueText), reading.value,
+                                     decimals, displayDecimalSeparator());
+  lv_label_set_text(decimalLabel, fraction ? fraction : "");
+  if (fraction) *fraction = '\0';
   lv_label_set_text(integerLabel, valueText);
-  lv_label_set_text(decimalLabel, decimalText);
   setLabelTextIfChanged(unitLabel, reading.unit);
   lv_obj_update_layout(integerLabel);
   lv_obj_update_layout(decimalLabel);
@@ -2052,7 +2033,7 @@ void setTopValue(DisplayReading reading, uint8_t decimals, int centerX,
 
   constexpr int DECIMAL_GAP = 1;
   constexpr int UNIT_GAP = 6;
-  const int decimalWidth = decimalText[0] == '\0' ? 0 : lv_obj_get_width(decimalLabel);
+  const int decimalWidth = fraction ? lv_obj_get_width(decimalLabel) : 0;
   const int totalWidth = lv_obj_get_width(integerLabel) + decimalWidth +
                          (decimalWidth > 0 ? DECIMAL_GAP : 0) + UNIT_GAP +
                          lv_obj_get_width(unitLabel);
@@ -2092,15 +2073,6 @@ void alignMetricBValue() {
   alignCenter(humidityValueLabel, x + valueWidth / 2, 151);
   x += valueWidth + VALUE_UNIT_GAP;
   alignCenter(humidityUnitLabel, x + unitWidth / 2, 154);
-}
-
-void formatMetricValue(char *buffer, size_t bufferSize, float value,
-                       uint8_t decimals) {
-  if (std::isnan(value)) {
-    strlcpy(buffer, "--", bufferSize);
-    return;
-  }
-  snprintf(buffer, bufferSize, "%.*f", constrain(decimals, 0, 2), value);
 }
 
 void makeSecondRing(lv_obj_t *parent) {
@@ -3526,6 +3498,7 @@ void clockDashboardApplyConfiguration(const ClockConfig &config) {
   language = constrain(config.language,
                        static_cast<uint8_t>(CLOCK_LANGUAGE_UNSET),
                        static_cast<uint8_t>(CLOCK_LANGUAGE_ENGLISH));
+  applyForecastNumberFormat();
   applyDashboardLanguage();
   const bool wasRedNight = redNightVisualEnabled();
   const bool nightVisualChanged = nightVisualMode != config.nightVisualMode;
@@ -3793,10 +3766,12 @@ void clockDashboardApplyConfiguration(const ClockConfig &config) {
 
 void clockDashboardApplyAppearance(const ClockAppearanceConfig &appearance) {
   const bool fahrenheit = displaysFahrenheit(appearance.unitProfile, appearance.useFahrenheit);
-  const bool unitsChanged = displayUnitProfile != appearance.unitProfile || displayFahrenheit != fahrenheit;
+  const bool numberFormatChanged = displayUnitProfile != appearance.unitProfile ||
+      displayFahrenheit != fahrenheit || decimalSeparatorMode != appearance.decimalSeparator;
   displayUnitProfile = appearance.unitProfile;
   displayFahrenheit = fahrenheit;
-  forecastDialSetTemperatureUnit(fahrenheit ? TemperatureUnit::Fahrenheit : TemperatureUnit::Celsius);
+  decimalSeparatorMode = appearance.decimalSeparator;
+  applyForecastNumberFormat();
   retroLcdSet12HourFormat(appearance.use12HourFormat);
   retroLcdSetFixedWeekday(appearance.retroFixedWeekday);
   retroLcdSetDateStyle(appearance.retroDateFormat);
@@ -3841,7 +3816,7 @@ void clockDashboardApplyAppearance(const ClockAppearanceConfig &appearance) {
       analogDateColor == appearanceDateColor &&
       monochromeWeatherIconColor == weatherColor &&
       dashboardContent != nullptr) {
-    if (unitsChanged) clockDashboardUpdate(currentValues);
+    if (numberFormatChanged) clockDashboardUpdate(currentValues);
     return;
   }
   const bool styleChanged = activeClockStyle != style;
@@ -4027,7 +4002,7 @@ static void updateRetroValues(const ClockValues &values) {
   ClockValues mapped = values;
   mapped.metrics[CLOCK_METRIC_A].value = readings[left].reading.value;
   mapped.metrics[CLOCK_METRIC_B].value = readings[right].reading.value;
-  retroLcdUpdate(mapped, configs[left], configs[right], englishLanguage(),
+  retroLcdUpdate(mapped, configs[left], configs[right], displayDecimalSeparator(), englishLanguage(),
                  redNightVisualEnabled(), wifiConnected, webActive, alarmArmed, alarmSkipVisible);
 }
 
@@ -4205,8 +4180,7 @@ void clockDashboardUpdate(const ClockValues &input) {
     setTextColor(label, outsideValueColor);
   for (lv_obj_t *label : roomValueLabels) setTextColor(label, roomValueColor);
 
-  formatMetricValue(text, sizeof(text), metricA.value,
-                    metricAConfig.decimals);
+  formatClockNumber(text, sizeof(text), metricA.value, metricAConfig.decimals, displayDecimalSeparator());
   lv_label_set_text(co2ValueLabel, text);
   setLabelTextIfChanged(co2UnitLabel, metricA.unit);
   alignCo2Value();
@@ -4216,8 +4190,7 @@ void clockDashboardUpdate(const ClockValues &input) {
   lv_obj_set_style_text_color(co2ValueLabel, co2Color, 0);
   lv_obj_set_style_text_color(co2UnitLabel, co2Color, 0);
 
-  formatMetricValue(text, sizeof(text), metricB.value,
-                    metricBConfig.decimals);
+  formatClockNumber(text, sizeof(text), metricB.value, metricBConfig.decimals, displayDecimalSeparator());
   lv_label_set_text(humidityValueLabel, text);
   setLabelTextIfChanged(humidityUnitLabel, metricB.unit);
   alignMetricBValue();
@@ -4527,6 +4500,8 @@ void clockDashboardSetRadarSnapshot(const uint16_t *pixels,
                          LV_IMG_CF_TRUE_COLOR);
     lv_obj_clear_flag(radarCanvas, LV_OBJ_FLAG_HIDDEN);
     lv_obj_invalidate(radarCanvas);
+  } else {
+    lv_obj_add_flag(radarCanvas, LV_OBJ_FLAG_HIDDEN);
   }
   if (pixels != nullptr && currentFrameNumber > 0 &&
       animationFrameCount > 1) {
@@ -4552,7 +4527,7 @@ void clockDashboardSetRadarSnapshot(const uint16_t *pixels,
   const bool highlightLatestFrame = latestFrame && !redNightVisualEnabled();
   const char *timePrefix = highlightLatestFrame ? "#65FF45 " : "";
   const char *timeSuffix = highlightLatestFrame ? "#" : "";
-  const bool slovak = dashboardRuntimeConfig.openMeteoCountry == CLOCK_LOCATION_COUNTRY_SLOVAKIA;
+  const bool slovak = clockConfigEffectiveRadarMode(dashboardRuntimeConfig) == CLOCK_RADAR_SHMU;
   const char *provider = slovak ? (englishLanguage() ? "SHMU" : "SHMÚ")
                                 : (englishLanguage() ? "CHMI" : "ČHMÚ");
   char range[20];
