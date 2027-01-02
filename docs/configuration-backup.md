@@ -93,14 +93,17 @@ schema must match the authenticated header. `clockConfigDecodeRecord()` is a
 pure decoder/migrator for schema 20 and schemas 24 through 35. Schema 35 uses
 offsets 2886 and 2887 for the radar palette (0 automatic, 1 ČHMÚ, 2 SHMÚ, 3 IMGW)
 and legend position (0 hidden, 1 left, 2 bottom, 3 right). Earlier records always restore
-automatic colors and a hidden legend. Schema 34 uses
-three previously reserved bytes at offsets 2889–2891 for radar selection
-(0 automatic, 1 CHMI, 2 SHMU, 3 disabled, 4 IMGW), no-data hatching
-(0 off, 1 on) and the Polish radar product (0 CMAX, 1 SRI). Older backups
-default to CMAX. The existing country field also accepts 4 for Poland.
+automatic colors and a hidden legend. Published schema 34 uses offsets 2889
+and 2890 for radar selection (0 automatic, 1 CHMI, 2 SHMU, 3 disabled) and
+no-data hatching (0 off, 1 on); offset 2891 is reserved. Schema 35 assigns
+that last byte to the Polish radar product (0 CMAX, 1 SRI) and adds radar
+selection 4 for IMGW and country 4 for Poland. Schema 34 records with those
+internal-only IMGW or Poland values are rejected. Supported older records
+ignore the reserved product byte and default to CMAX.
 An older location saved as "other" stays unchanged until the city is selected again.
-Older records restore automatic selection and turn hatching off regardless of
-the destination settings. The saved location and Czech product preference are
+Schema 34 preserves its saved radar selection and hatching; schemas 33 and
+earlier restore automatic selection and turn hatching off regardless of the
+destination settings. The saved location and Czech product preference are
 preserved where present. The record size is unchanged from schema 33.
 The decoder never writes or falls back to a default configuration on malformed input. Main config,
 appearance ranges, web mode, web password record and control secret are checked
