@@ -32,8 +32,8 @@ code+=section('bool runtimeRadarAvailable()', '\nvoid loadRuntimeConfigForWeb')
 code+=section('void handleRadarRangeChange(', '\nvoid maintainRadarRangeChange')
 code+=r'''
 int main(){
- for(auto mode:{CLOCK_RADAR_AUTO,CLOCK_RADAR_CHMI,CLOCK_RADAR_SHMU,CLOCK_RADAR_OFF})
- for(uint8_t country:{CLOCK_LOCATION_COUNTRY_CZECHIA,CLOCK_LOCATION_COUNTRY_SLOVAKIA,CLOCK_LOCATION_COUNTRY_OTHER}){
+ for(auto mode:{CLOCK_RADAR_AUTO,CLOCK_RADAR_CHMI,CLOCK_RADAR_SHMU,CLOCK_RADAR_IMGW,CLOCK_RADAR_OFF})
+ for(uint8_t country:{CLOCK_LOCATION_COUNTRY_CZECHIA,CLOCK_LOCATION_COUNTRY_SLOVAKIA,CLOCK_LOCATION_COUNTRY_POLAND,CLOCK_LOCATION_COUNTRY_OTHER}){
   runtimeConfig.radarMode=mode;
   runtimeConfig.openMeteoCountry=country;
   const bool available=mode==CLOCK_RADAR_AUTO ? country!=CLOCK_LOCATION_COUNTRY_OTHER : mode!=CLOCK_RADAR_OFF;

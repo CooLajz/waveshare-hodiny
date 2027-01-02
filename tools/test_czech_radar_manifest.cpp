@@ -8,8 +8,8 @@ int main(int argc, char **argv) {
   std::ifstream input(argv[1]); std::ostringstream out; out << input.rdbuf();
   const std::string json = out.str();
   cJSON *root = cJSON_Parse(json.c_str()); assert(root);
-  const auto *items = slovakRadar::field(root,"frames");
-  const time_t now = slovakRadar::field(cJSON_GetArrayItem(items,cJSON_GetArraySize(items)-1),"time")->valuedouble + 60;
+  const auto *items = nrdRadar::field(root,"frames");
+  const time_t now = nrdRadar::field(cJSON_GetArrayItem(items,cJSON_GetArraySize(items)-1),"time")->valuedouble + 60;
   czechRadar::Frame frames[15]; size_t count = 0;
   assert(czechRadar::parse(json.c_str(),false,now,frames,count) && count == 15);
   assert(!czechRadar::parse(json.c_str(),true,now,frames,count));

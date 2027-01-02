@@ -92,6 +92,16 @@ const char CONFIGURATION_PAGE[] PROGMEM = R"HTML(
     .background-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:18px}.background-heading h2{margin:0}.background-toggle{display:flex;align-items:center;gap:10px;margin:0;white-space:nowrap}.background-heading .switch{flex-shrink:0}
     #backgroundImageLoading{width:100%;max-width:360px;aspect-ratio:1;display:grid;place-items:center;border-radius:50%;background:var(--field);color:var(--muted);text-align:center;padding:24px;box-sizing:border-box}
     .background-editor{display:grid;grid-template-columns:minmax(0,360px) minmax(0,1fr);gap:28px;align-items:start}.background-editor canvas{display:block;width:100%;height:auto;border-radius:50%;background:#000;touch-action:none;cursor:grab;border:1px solid var(--line)}.background-controls{display:grid;gap:10px;min-width:0}.background-controls input[type=file]{height:auto;padding:10px;max-width:100%}.background-controls .actions-inline{display:flex;flex-wrap:wrap;gap:10px}@media(max-width:760px){.background-editor{grid-template-columns:minmax(0,1fr)}.background-editor canvas{max-width:360px;margin:auto}}
+    .radar-scales{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:8px}
+    .radar-scales label{display:grid;grid-template-columns:18px 1fr auto;align-items:center;gap:8px;margin:0;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--field);cursor:pointer}
+    .radar-scales label:has(:checked){border-color:var(--cyan);background:#193039}
+    .radar-scales label:focus-within{outline:2px solid var(--cyan);outline-offset:2px}
+    .radar-scales input[type=radio]{appearance:auto;position:static;opacity:1;width:16px;height:16px;margin:0;padding:0;accent-color:var(--cyan)}
+    .radar-scales canvas,.radar-ticks{grid-column:1/-1;width:100%;min-width:0}
+    .radar-scales canvas{height:15px;border-radius:4px}
+    .radar-scales small,.radar-ticks{color:var(--muted);font-size:12px;font-weight:400}
+    .radar-ticks{display:flex;justify-content:space-between;font-variant-numeric:tabular-nums}
+    @media(max-width:640px){.radar-scales{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
@@ -170,14 +180,43 @@ const char CONFIGURATION_PAGE[] PROGMEM = R"HTML(
         <option value="auto">Automaticky podle polohy</option>
         <option value="chmi">ČHMÚ – Česko</option>
         <option value="shmu">SHMÚ – Slovensko</option>
+        <option value="imgw">IMGW – Polsko</option>
         <option value="off">Vypnuto</option>
       </select>
-      <p class="hint hidden" id="radarUnavailable">V automatickém režimu se radar mimo Česko a Slovensko nezobrazuje. Vyberte ČHMÚ nebo SHMÚ.</p>
+      <p class="hint hidden" id="radarUnavailable">V automatickém režimu se radar mimo Česko, Slovensko a Polsko nezobrazuje. Vyberte některý ze tří radarů.</p>
       <p class="hint hidden" id="radarDisabled">Hodiny meteoradar nezobrazují ani nestahují snímky na pozadí.</p>
       <p class="hint hidden" id="radarManual">Poloha pro počasí se nezmění. Pokud město leží mimo mapu radaru, přiblížení se zaměří na střed vybrané země.</p>
       <div class="grid" id="radarSettingsContent">
         <div class="span-12 hidden" id="radarSlovakSource"><span class="field-label">SHMÚ – Slovensko</span><span class="hint">Radarová data SHMÚ (CC BY 4.0) poskytuje server Nebovidy Radar. Dostupných je nejvýše 10 snímků.</span></div>
+        <div class="span-12 hidden" id="radarPolishSource">
+          <label for="radarPolishProduct">Varianta snímku IMGW</label>
+          <select id="radarPolishProduct" name="radarPolishProduct">
+            <option value="cmax">CMAX – maximální odrazivost</option>
+            <option value="sri">SRI – srážky u země</option>
+          </select>
+          <span class="hint">CMAX ukazuje nejsilnější odraz v celém sloupci. SRI odhaduje intenzitu srážek u země. Obě varianty poskytuje IMGW-PIB. Dostupných je nejvýše 10 snímků.</span>
+          <details class="hint"><summary>Původ a zpracování dat IMGW</summary><span lang="pl">Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy. Dane Instytutu Meteorologii i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone.</span></details>
+        </div>
         <div class="span-12"><label for="radarSource">Varianta snímku ČHMÚ</label><select id="radarSource" name="radarSource"><option value="0">ČHMÚ – MAX Z (původní)</option><option value="1">ČHMÚ – MAX Z s maskou</option></select><span class="hint">Maska zesvětluje oblasti, kde srážky pravděpodobně nedopadají na zem. Jde o odhad, nikoli měření srážek u země.</span></div>
+        <div class="span-12">
+          <span class="field-label" id="radarPaletteTitle">Barevná škála</span>
+          <div class="radar-scales" role="radiogroup" aria-labelledby="radarPaletteTitle">
+            <label><input type="radio" name="radarPalette" value="0" checked><span>Automaticky</span><small></small><canvas width="360" height="1" aria-hidden="true"></canvas><span class="radar-ticks"></span></label>
+            <label><input type="radio" name="radarPalette" value="1"><span>Česká</span><small></small><canvas width="360" height="1" aria-hidden="true"></canvas><span class="radar-ticks"></span></label>
+            <label><input type="radio" name="radarPalette" value="2"><span>Slovenská</span><small></small><canvas width="360" height="1" aria-hidden="true"></canvas><span class="radar-ticks"></span></label>
+            <label><input type="radio" name="radarPalette" value="3"><span>Polská</span><small></small><canvas width="360" height="1" aria-hidden="true"></canvas><span class="radar-ticks"></span></label>
+          </div>
+          <span class="hint">Automatická škála odpovídá zvolenému radaru. Při přímém načítání PNG z ČHMÚ se vždy použijí české barvy.</span>
+        </div>
+        <div class="span-12">
+          <label for="radarLegend">Legenda na displeji</label>
+          <select id="radarLegend" name="radarLegend">
+            <option value="1">Vlevo (svisle)</option>
+            <option value="3">Vpravo (svisle)</option>
+            <option value="2">Dole (vodorovně)</option>
+            <option value="0" selected>Vypnutá</option>
+          </select>
+        </div>
         <div class="span-12">
           <span class="field-label">Rozsah meteoradaru</span>
           <input id="radarRadiusKm" name="radarRadiusKm" type="hidden" value="0">
@@ -191,7 +230,7 @@ const char CONFIGURATION_PAGE[] PROGMEM = R"HTML(
           <div class="radar-range-legend hint"><span><i class="radar-range-dot"></i>Právě zobrazený rozsah</span><span><i class="radar-range-dot saved"></i>Uložený výchozí rozsah</span></div>
           <span class="hint" id="radarRangeFeedback">Načítám stav rozsahu…</span>
         </div>
-        <div class="span-4"><label for="radarFrameCount">Počet snímků</label><input id="radarFrameCount" name="radarFrameCount" type="number" min="1" max="15" step="1" value="6"><span class="hint">1 = statický snímek, 2 až 15 = animace (Slovensko nejvýše 10).</span></div>
+        <div class="span-4"><label for="radarFrameCount">Počet snímků</label><input id="radarFrameCount" name="radarFrameCount" type="number" min="1" max="15" step="1" value="6"><span class="hint">1 = statický snímek, 2 až 15 = animace (Slovensko a Polsko nejvýše 10).</span></div>
         <div class="span-4"><label for="radarPauseSeconds">Pauza animace</label><input id="radarPauseSeconds" name="radarPauseSeconds" type="number" min="0" max="30" step="1" value="5"><span class="hint">0 = bez pauzy, maximálně 30 sekund.</span></div>
         <div class="span-4"><label for="radarMapOpacity">Viditelnost mapy</label><div class="range-row"><input id="radarMapOpacity" name="radarMapOpacity" type="range" min="0" max="100" step="1" value="100"><output id="radarMapOpacityValue">100 %</output></div><span class="hint">0 % mapu skryje, radarové srážky zůstanou viditelné.</span></div>
         <div class="span-12">
@@ -601,15 +640,16 @@ function populatePresetSelects(){document.querySelectorAll(".preset-select").for
 function escapeHtml(value){return String(value).replace(/[&<>"']/g,character=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"})[character])}
 function radarProvider(){
   const mode=$("radarMode").value,country=$("openMeteoCountry").value;
-  return mode==="auto"?(country==="CZ"?"chmi":country==="SK"?"shmu":"off"):mode;
+  return mode==="auto"?(country==="CZ"?"chmi":country==="SK"?"shmu":country==="PL"?"imgw":"off"):mode;
 }
 function radarViewKey(){
-  return [radarProvider(),$("openMeteoLatitude").value,$("openMeteoLongitude").value].join("/");
+  return [radarProvider(),radarProvider()==="imgw"?$("radarPolishProduct").value:"",$("openMeteoLatitude").value,$("openMeteoLongitude").value].join("/");
 }
 function canPreviewRadar(){
   return radarAvailable&&stagedRadarRadiusKm===null&&savedRadarView===radarViewKey();
 }
-function radarRadiusLabel(radiusKm){return Number(radiusKm)===0?(radarProvider()==="shmu"?"SK":tr("ČR")):`${radiusKm} km`}
+function radarCountryLabel(provider){return provider==="imgw"?"PL":provider==="shmu"?"SK":"ČR"}
+function radarRadiusLabel(radiusKm){return Number(radiusKm)===0?tr(radarCountryLabel(radarProvider())):`${radiusKm} km`}
 function renderRadarRangeState(){
   const live=canPreviewRadar(),selected=stagedRadarRadiusKm??activeRadarRadiusKm;
   document.querySelectorAll("[data-radar-radius]").forEach(button=>{
@@ -626,16 +666,41 @@ function renderRadarRangeState(){
     `Rozsah ${radarRadiusLabel(selected)} je právě zobrazený i uložený.`:
     `Právě se zobrazuje ${radarRadiusLabel(selected)}. Uložený výchozí rozsah je ${radarRadiusLabel(savedRadarRadiusKm)}.`;
 }
+// Same RGB565 lookup tables and SRI thresholds as RadarPalette.h.
+const radarColors=[[0,0,0,0,0,0,0,0,0,14350,14350,14350,14350,14350,14350,14350,14350,12309,12309,12309,12309,12309,12309,12309,12309,31,31,31,31,31,31,31,31,888,888,888,888,888,888,888,888,1280,1280,1280,1280,1280,1280,1280,1280,1504,1504,1504,1504,1504,1504,1504,1504,14016,14016,14016,14016,14016,14016,14016,14016,40672,40672,40672,40672,40672,40672,40672,40672,59104,59104,59104,59104,59104,59104,59104,59104,64896,64896,64896,64896,64896,64896,64896,64896,64544,64544,64544,64544,64544,64544,64544,64544,64192,64192,64192,64192,64192,64192,64192,64192,63488,63488,63488,63488,63488,63488,63488,63488,40960,40960,40960,40960,40960,40960,40960,40960,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535,65535],[0,597,596,628,660,691,723,755,786,818,849,881,912,944,976,1007,1039,1070,1102,1133,1165,1197,1228,1259,1291,1322,1354,1385,1416,1448,1511,1542,1574,1605,1668,1700,1731,1762,1826,1857,1889,1920,1952,4000,8096,10144,14240,16256,20352,22400,26496,28512,32608,36704,38752,42816,44864,48960,51008,55072,57120,61216,63232,63232,65248,65216,65216,65184,65152,65120,65088,65056,65024,65024,64992,64960,64928,64896,64864,64832,64832,64768,64736,64704,64640,64576,64544,64480,64416,64352,64288,64224,64160,64096,64032,63968,63904,63840,63776,63712,63648,63584,61504,61504,61504,59456,59456,59456,57408,55360,55360,53312,51264,49248,49248,47200,45152,43104,41056,39008,39040,36992,36992,37025,37027,37060,37094,39175,39209,41258,41292,43373,43407,45489,45522,47572,47605,49686,49719,51800,51801,53881,53914,55995,56027,58108,60156,60189,60221,62302,62334,62335,64415,64447,64479,64511,64543,64543,64575,64607,64639,64671,64671,64703,64735,64767,64799,64831,64831,64863,64895,64927],[0,52,52,52,52,52,52,52,52,52,52,57,57,57,57,57,57,4895,4895,4895,4895,4895,4895,1471,1471,1471,1471,1471,1471,15999,15999,15999,15999,15999,15999,32575,32575,32575,32575,32575,32575,49055,49055,49055,49055,49055,49055,65535,65535,65535,65535,65535,65535,65459,65459,65459,65459,65459,65459,65382,65382,65382,65382,65382,65382,65091,65091,65091,65091,65091,65091,64384,64384,64384,64384,64384,64384,63712,63712,63712,63712,63712,63712,51200,51200,51200,51200,51200,51200,43010,43010,43010,43010,43010,43010,36869,36869,36869,36869,36869,36869,47119,47119,47119,47119,47119,47119,53395,53395,53395,53395,53395,53395,59671,59671,59671,59671,59671,59671,62010,62010,62010,62010,62010,62010,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348,64348]];
+const radarRateStarts=[1, 81, 93, 100, 105, 115, 121, 133, 140, 145, 149, 157, 164, 173, 180, 189],radarRateColors=[57, 4895, 1471, 15999, 32575, 49055, 65535, 65459, 65382, 65091, 64384, 63712, 51200, 43010, 36869, 47119];
+function renderRadarScales(provider){
+  const sri=provider==="imgw"&&$("radarPolishProduct").value==="sri";
+  const automatic=({chmi:1,shmu:2,imgw:3})[provider]||1;
+  document.querySelectorAll(".radar-scales label").forEach((label,index)=>{
+    const palette=index||automatic;
+    label.querySelector("small").textContent=["","ČHMÚ","SHMÚ","IMGW"][palette]+" · "+(sri?"mm/h":"dBZ");
+    const canvas=label.querySelector("canvas"),ctx=canvas.getContext("2d");
+    for(let i=0;i<canvas.width;i++){
+      const f=i/(canvas.width-1),rate=81+Math.round(f*120);
+      const code=sri?Math.max(1,47+Math.trunc((rate-121)*4/5)):1+Math.floor(f*140);
+      const c=sri&&palette===3?radarRateColors[radarRateStarts.filter(v=>v<=rate).length-1]:radarColors[palette-1][code];
+      ctx.fillStyle="rgb("+[(c>>11)*255/31,((c>>5)&63)*255/63,(c&31)*255/31].join(",")+")";
+      ctx.fillRect(i,0,1,1);
+    }
+    const marks=sri?[0.1,1,10,100]:[0,10,20,30,40,50,60,70];
+    label.querySelector(".radar-ticks").replaceChildren(...marks.map(v=>{
+      const mark=document.createElement("span");mark.textContent=v.toLocaleString(document.documentElement.lang);return mark;
+    }));
+  });
+}
 function updateRadarAvailability(){
   ++radarRequestId;
-  const mode=$("radarMode").value,provider=radarProvider(),sk=provider==="shmu";
-  radarAvailable=sk||provider==="chmi";
-  $("radarSource").closest(".span-12").classList.toggle("hidden",sk);
-  $("radarSlovakSource").classList.toggle("hidden",!sk);
-  document.querySelector('[data-radar-radius="0"]').textContent=sk?"SK":"ČR";
+  const mode=$("radarMode").value,provider=radarProvider();
+  renderRadarScales(provider);
+  radarAvailable=provider==="shmu"||provider==="chmi"||provider==="imgw";
+  $("radarSource").closest(".span-12").classList.toggle("hidden",provider!=="chmi");
+  $("radarSlovakSource").classList.toggle("hidden",provider!=="shmu");
+  $("radarPolishSource").classList.toggle("hidden",provider!=="imgw");
+  document.querySelector('[data-radar-radius="0"]').textContent=radarCountryLabel(provider);
   $("radarUnavailable").classList.toggle("hidden",mode!=="auto"||radarAvailable);
   $("radarDisabled").classList.toggle("hidden",mode!=="off");
-  $("radarManual").classList.toggle("hidden",mode!=="chmi"&&mode!=="shmu");
+  $("radarManual").classList.toggle("hidden",mode==="auto"||mode==="off");
   $("radarSettingsContent").classList.toggle("hidden",!radarAvailable);
   $("radarDisplaySeconds").closest(".span-6").classList.toggle("hidden",!radarAvailable);
   renderRadarRangeState();
@@ -927,7 +992,7 @@ $("alarmsEnabled").addEventListener("change",()=>{
  }catch(error){toggle.checked=!enabled;feedback.className="hint feedback error";feedback.textContent=error.message;
  }finally{toggle.disabled=false;alarmToggleWork=null}})();
 });
-function applyConfig(config){if(config.weatherUnits)weatherUnits=config.weatherUnits;renderAlarms(config.alarms);$("alarmsEnabled").checked=config.alarmsEnabled!==false;$("alarmNext").textContent=config.alarmNext||"";$("retroProgressSegments").value=String(config.retroProgressSegments??10);$("retroProgressSegmentsValue").textContent=$("retroProgressSegments").value;$("retroProgressSource").value=String(config.retroProgressSource??4);$("retroLeftSource").value=String(config.retroLeftSource??2);$("retroRightSource").value=String(config.retroRightSource??3);$("retroMetricADigits").value=String(config.retroMetricADigits??3);$("retroMetricBDigits").value=String(config.retroMetricBDigits??4);$("retroBackgroundColor").value=config.activeRetroBackgroundColor||config.retroBackgroundColor||"#b7c1a5";$("retroForegroundColor").value=config.activeRetroForegroundColor||config.retroForegroundColor||"#20261c";$("animatedScreenTransitions").checked=config.animatedScreenTransitions!==false;formInputDirty=config.digitalPreviewActive===true;radarPreviewDirty=false;appearancePreviewDirty=false;setLocationTimeZone(config.timeZone);applyAppearanceState(config);$("dataSource").value=config.dataSource||"open-meteo";$("openMeteoCity").value=config.openMeteoCity||"Brno";$("openMeteoLatitude").value=String(config.openMeteoLatitude??49.1951);$("openMeteoLongitude").value=String(config.openMeteoLongitude??16.6068);$("radarMode").value=config.radarMode??"auto";stagedRadarRadiusKm=null;savedRadarView=radarViewKey();applyRadarRangeState(config);$("radarSource").value=String(config.radarSource??0);$("radarFrameCount").value=String(config.radarFrameCount??6);$("radarPauseSeconds").value=String(config.radarPauseSeconds??5);setRange("radarMapOpacity",config.radarMapOpacity??100);$("radarHatching").checked=config.radarHatching===true;renderOpenMeteoSlots(config.openMeteoSlots);$("openMeteoFeedback").textContent=`Vybraná lokalita: ${config.openMeteoCity||"Brno"}`;$("haUrl").value=config.homeAssistantUrl||"";$("tokenState").textContent=config.tokenConfigured?"Token je uložen":"Token není součástí zálohy";$("haToken").placeholder=config.tokenConfigured?"Zadejte pouze při změně":"Zadejte token";$("weatherEntity").value=config.weatherEntityId||"";$("forecastTemperatureEntity").value=config.forecastTemperatureEntityId||"";$("sunEntity").value=config.sunEntityId||"";$("sunriseOffsetMinutes").value=String(config.sunriseOffsetMinutes??0);$("sunsetOffsetMinutes").value=String(config.sunsetOffsetMinutes??config.sunOffsetMinutes??0);$("nightVisualMode").value=config.nightVisualMode||"red";sunTimes.sunrise=Number(config.nextSunriseTimestamp)||0;sunTimes.sunset=Number(config.nextSunsetTimestamp)||0;$("weatherIconMode").value=config.animatedWeatherIcons===false?"static-monochrome":`animated-${config.weatherIconStyle||"monochrome"}`;updateWeatherIconControls();setSide("left",config.leftSide);setSide("right",config.rightSide);setMetric("metricA",config.metricA);setMetric("metricB",config.metricB);setHomeAssistantUnits(config);renderColorScale("leftValueColor",config.leftValueColorScale||[{value:0,color:config.leftSide?.color||"#4ccbec"}]);renderColorScale("rightValueColor",config.rightValueColorScale||[{value:0,color:config.rightSide?.color||"#ffb843"}]);renderColorScale("metricAColor",config.metricAColorScale);renderColorScale("metricBColor",config.metricBColorScale);setRange("dayBrightness",config.dayBrightness);setRange("nightBrightness",config.nightBrightness);$("automaticDayNight").checked=config.automaticDayNight;$("automaticRadarRotation").checked=config.automaticRadarRotation===true;$("clockDisplaySeconds").value=String(config.clockDisplaySeconds??120);$("radarDisplaySeconds").value=String(config.radarDisplaySeconds??20);$("forecastDisplaySeconds").value=String(config.forecastDisplaySeconds??20);updateAutomaticRadarRotationControls();$("automaticFirmwareUpdate").checked=config.automaticFirmwareUpdate;$("firmwareUpdateTime").value=config.firmwareUpdateTime||"04:10";updateFirmwareTimeControls();$("webMode").value=config.webMode||"always";$("timeFont").value=config.timeFont||"barlow";$("timeColor").value=config.timeColor||"#f6f6f6";$("timeColonEffect").value=config.timeColonEffect||(config.blinkingTimeColon?"fade":"steady");$("showLeadingHourZero").checked=config.showLeadingHourZero!==false;$("dateFormat").value=config.dateFormat||"weekday-day-month";$("dateColor").value=config.dateColor||"#b5b5b5";$("leftWeatherIconColor").value=config.leftWeatherIconColor||"#ffffff";$("rightWeatherIconColor").value=config.rightWeatherIconColor||"#ffffff";$("secondEffect").value=config.secondRingEnabled===false?"off":config.secondEffect||"dots";updateSecondEffectControls();$("secondRingBackgroundDotSize").value=String(config.secondRingBackgroundDotSize??3);$("secondDotSize").value=String(config.secondDotSize??3);$("secondRingBackgroundColor").value=config.secondRingBackgroundColor||"#ffffff";$("secondRingBackgroundBrightness").value=String(config.secondRingBackgroundBrightness??0);$("secondRingBackgroundBrightnessValue").textContent=String(config.secondRingBackgroundBrightness??0);$("secondDotColor").value=config.secondDotColor||"#ffffff";$("secondDotBrightness").value=String(config.secondDotBrightness??175);$("secondDotBrightnessValue").textContent=String(config.secondDotBrightness??175);const progressUnit=retroThresholdUnit();renderThreshold($("retroProgressMin"),String(config.retroProgressMin??0),progressUnit);renderThreshold($("retroProgressMax"),String(config.retroProgressMax??100),progressUnit);updateDataSource()}
+function applyConfig(config){if(config.weatherUnits)weatherUnits=config.weatherUnits;renderAlarms(config.alarms);$("alarmsEnabled").checked=config.alarmsEnabled!==false;$("alarmNext").textContent=config.alarmNext||"";$("retroProgressSegments").value=String(config.retroProgressSegments??10);$("retroProgressSegmentsValue").textContent=$("retroProgressSegments").value;$("retroProgressSource").value=String(config.retroProgressSource??4);$("retroLeftSource").value=String(config.retroLeftSource??2);$("retroRightSource").value=String(config.retroRightSource??3);$("retroMetricADigits").value=String(config.retroMetricADigits??3);$("retroMetricBDigits").value=String(config.retroMetricBDigits??4);$("retroBackgroundColor").value=config.activeRetroBackgroundColor||config.retroBackgroundColor||"#b7c1a5";$("retroForegroundColor").value=config.activeRetroForegroundColor||config.retroForegroundColor||"#20261c";$("animatedScreenTransitions").checked=config.animatedScreenTransitions!==false;formInputDirty=config.digitalPreviewActive===true;radarPreviewDirty=false;appearancePreviewDirty=false;setLocationTimeZone(config.timeZone);applyAppearanceState(config);$("dataSource").value=config.dataSource||"open-meteo";$("openMeteoCity").value=config.openMeteoCity||"Brno";$("openMeteoLatitude").value=String(config.openMeteoLatitude??49.1951);$("openMeteoLongitude").value=String(config.openMeteoLongitude??16.6068);$("radarMode").value=config.radarMode??"auto";$("radarPolishProduct").value=config.radarPolishProduct??"cmax";$("configForm").elements.namedItem("radarPalette").value=String(config.radarPalette??0);$("radarLegend").value=String(config.radarLegend??0);stagedRadarRadiusKm=null;savedRadarView=radarViewKey();applyRadarRangeState(config);$("radarSource").value=String(config.radarSource??0);$("radarFrameCount").value=String(config.radarFrameCount??6);$("radarPauseSeconds").value=String(config.radarPauseSeconds??5);setRange("radarMapOpacity",config.radarMapOpacity??100);$("radarHatching").checked=config.radarHatching===true;renderOpenMeteoSlots(config.openMeteoSlots);$("openMeteoFeedback").textContent=`Vybraná lokalita: ${config.openMeteoCity||"Brno"}`;$("haUrl").value=config.homeAssistantUrl||"";$("tokenState").textContent=config.tokenConfigured?"Token je uložen":"Token není součástí zálohy";$("haToken").placeholder=config.tokenConfigured?"Zadejte pouze při změně":"Zadejte token";$("weatherEntity").value=config.weatherEntityId||"";$("forecastTemperatureEntity").value=config.forecastTemperatureEntityId||"";$("sunEntity").value=config.sunEntityId||"";$("sunriseOffsetMinutes").value=String(config.sunriseOffsetMinutes??0);$("sunsetOffsetMinutes").value=String(config.sunsetOffsetMinutes??config.sunOffsetMinutes??0);$("nightVisualMode").value=config.nightVisualMode||"red";sunTimes.sunrise=Number(config.nextSunriseTimestamp)||0;sunTimes.sunset=Number(config.nextSunsetTimestamp)||0;$("weatherIconMode").value=config.animatedWeatherIcons===false?"static-monochrome":`animated-${config.weatherIconStyle||"monochrome"}`;updateWeatherIconControls();setSide("left",config.leftSide);setSide("right",config.rightSide);setMetric("metricA",config.metricA);setMetric("metricB",config.metricB);setHomeAssistantUnits(config);renderColorScale("leftValueColor",config.leftValueColorScale||[{value:0,color:config.leftSide?.color||"#4ccbec"}]);renderColorScale("rightValueColor",config.rightValueColorScale||[{value:0,color:config.rightSide?.color||"#ffb843"}]);renderColorScale("metricAColor",config.metricAColorScale);renderColorScale("metricBColor",config.metricBColorScale);setRange("dayBrightness",config.dayBrightness);setRange("nightBrightness",config.nightBrightness);$("automaticDayNight").checked=config.automaticDayNight;$("automaticRadarRotation").checked=config.automaticRadarRotation===true;$("clockDisplaySeconds").value=String(config.clockDisplaySeconds??120);$("radarDisplaySeconds").value=String(config.radarDisplaySeconds??20);$("forecastDisplaySeconds").value=String(config.forecastDisplaySeconds??20);updateAutomaticRadarRotationControls();$("automaticFirmwareUpdate").checked=config.automaticFirmwareUpdate;$("firmwareUpdateTime").value=config.firmwareUpdateTime||"04:10";updateFirmwareTimeControls();$("webMode").value=config.webMode||"always";$("timeFont").value=config.timeFont||"barlow";$("timeColor").value=config.timeColor||"#f6f6f6";$("timeColonEffect").value=config.timeColonEffect||(config.blinkingTimeColon?"fade":"steady");$("showLeadingHourZero").checked=config.showLeadingHourZero!==false;$("dateFormat").value=config.dateFormat||"weekday-day-month";$("dateColor").value=config.dateColor||"#b5b5b5";$("leftWeatherIconColor").value=config.leftWeatherIconColor||"#ffffff";$("rightWeatherIconColor").value=config.rightWeatherIconColor||"#ffffff";$("secondEffect").value=config.secondRingEnabled===false?"off":config.secondEffect||"dots";updateSecondEffectControls();$("secondRingBackgroundDotSize").value=String(config.secondRingBackgroundDotSize??3);$("secondDotSize").value=String(config.secondDotSize??3);$("secondRingBackgroundColor").value=config.secondRingBackgroundColor||"#ffffff";$("secondRingBackgroundBrightness").value=String(config.secondRingBackgroundBrightness??0);$("secondRingBackgroundBrightnessValue").textContent=String(config.secondRingBackgroundBrightness??0);$("secondDotColor").value=config.secondDotColor||"#ffffff";$("secondDotBrightness").value=String(config.secondDotBrightness??175);$("secondDotBrightnessValue").textContent=String(config.secondDotBrightness??175);const progressUnit=retroThresholdUnit();renderThreshold($("retroProgressMin"),String(config.retroProgressMin??0),progressUnit);renderThreshold($("retroProgressMax"),String(config.retroProgressMax??100),progressUnit);updateDataSource()}
 function countryForConfig(config){return config.openMeteoCountry||"CZ"}
 let supportedBackupSchemas=[];
 function applyCompleteConfig(config){notificationApiUrl=config.controlSecret?`${location.origin}/api/control/${config.controlSecret}/notification`:"";if(Array.isArray(config.supportedBackupSchemas))supportedBackupSchemas=config.supportedBackupSchemas;const country=countryForConfig(config);$("openMeteoCountry").value=country;applyConfig(config);tmepKeyConfigured=config.tmepKeyConfigured===true;$("tmepExportUrl").value="";$("tmepKeyState").textContent=tmepKeyConfigured?"Exportní URL je uložená":"Exportní URL zatím není uložená";$("tmepExportUrl").placeholder=tmepKeyConfigured?"Vložte pouze při změně":"Vložte celý exportní odkaz z TMEP.cz";$("removeTmep").classList.toggle("hidden",!tmepKeyConfigured);if(tmepKeyConfigured&&config.dataSource!=="home-assistant")setTimeout(()=>refreshTmepCatalogForSelection(),0);updateRadarAvailability();applyDeviceLanguage(config.language||"cs");$("dayNightLightEntity").value=config.dayNightLightEntityId||"";$("controlApiBase").value=config.controlSecret?`${location.origin}/api/control/${config.controlSecret}`:"Secret se nepodařilo načíst";updateWebPasswordControls(config.webPasswordConfigured)}
@@ -944,6 +1009,7 @@ $("testConnection").addEventListener("click",async()=>{const button=$("testConne
 $("testTmep").addEventListener("click",()=>loadTmepCatalog(false));
 document.querySelectorAll("[data-tab]").forEach(button=>{button.addEventListener("click",()=>setActiveTab(button.dataset.tab));button.addEventListener("keydown",event=>{if(!["ArrowLeft","ArrowRight","Home","End"].includes(event.key))return;event.preventDefault();const tabs=[...document.querySelectorAll("[data-tab]:not(.hidden)")];const current=tabs.indexOf(button);const next=event.key==="Home"?0:event.key==="End"?tabs.length-1:(current+(event.key==="ArrowRight"?1:-1)+tabs.length)%tabs.length;setActiveTab(tabs[next].dataset.tab,true)})});
 $("radarMode").addEventListener("change",updateRadarAvailability);
+$("radarPolishProduct").addEventListener("change",updateRadarAvailability);
 document.querySelectorAll("[data-radar-radius]").forEach(button=>button.addEventListener("click",()=>previewRadarRange(Number(button.dataset.radarRadius))));
 document.addEventListener("visibilitychange",()=>{if(!document.hidden&&activeTab==="radar")refreshRadarRangeState(true);scheduleRadarStatePoll()});
 $("dataSource").addEventListener("change",()=>{updateDataSource();if($("dataSource").value==="open-meteo"&&tmepKeyConfigured&&!tmepSensors.length)refreshTmepCatalogForSelection()});

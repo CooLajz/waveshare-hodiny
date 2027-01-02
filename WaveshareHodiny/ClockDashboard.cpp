@@ -2652,7 +2652,7 @@ void createRadarPage(lv_obj_t *screen) {
 
   radarTitleLabel = makeLabel(radarPage, &clock_czech_16, COLOR_TEXT);
   lv_label_set_recolor(radarTitleLabel, true);
-  lv_label_set_text(radarTitleLabel, "ČHMÚ - 50 km");
+  lv_label_set_text(radarTitleLabel, "");
   lv_obj_set_style_bg_color(radarTitleLabel, COLOR_BACKGROUND, 0);
   lv_obj_set_style_bg_opa(radarTitleLabel, LV_OPA_80, 0);
   lv_obj_set_style_pad_hor(radarTitleLabel, 8, 0);
@@ -2681,8 +2681,8 @@ void createRadarPage(lv_obj_t *screen) {
   lv_obj_set_width(radarStatusLabel, 340);
   lv_obj_set_style_text_align(radarStatusLabel, LV_TEXT_ALIGN_CENTER, 0);
   lv_label_set_text(radarStatusLabel, englishLanguage()
-                                          ? "LOADING CHMI RADAR..."
-                                          : "Načítám radar ČHMÚ...");
+                                          ? "LOADING RADAR..."
+                                          : "NAČÍTÁNÍ RADARU");
   lv_obj_set_style_bg_color(radarStatusLabel, COLOR_BACKGROUND, 0);
   lv_obj_set_style_bg_opa(radarStatusLabel, LV_OPA_80, 0);
   lv_obj_set_style_pad_all(radarStatusLabel, 6, 0);
@@ -4527,11 +4527,16 @@ void clockDashboardSetRadarSnapshot(const uint16_t *pixels,
   const bool highlightLatestFrame = latestFrame && !redNightVisualEnabled();
   const char *timePrefix = highlightLatestFrame ? "#65FF45 " : "";
   const char *timeSuffix = highlightLatestFrame ? "#" : "";
-  const bool slovak = clockConfigEffectiveRadarMode(dashboardRuntimeConfig) == CLOCK_RADAR_SHMU;
-  const char *provider = slovak ? (englishLanguage() ? "SHMU" : "SHMÚ")
-                                : (englishLanguage() ? "CHMI" : "ČHMÚ");
+  const auto mode = clockConfigEffectiveRadarMode(dashboardRuntimeConfig);
+  const bool polish = mode == CLOCK_RADAR_IMGW;
+  const bool sri = dashboardRuntimeConfig.radarPolishProduct == CLOCK_IMGW_SRI;
+  const char *provider = polish ? (radiusKm == 0 ? "IMGW" : (sri ? "PL SRI" : "PL CMAX"))
+      : mode == CLOCK_RADAR_SHMU ? (englishLanguage() ? "SHMU" : "SHMÚ")
+      : (englishLanguage() ? "CHMI" : "ČHMÚ");
+  const char *overview = polish ? (sri ? "SRI" : "CMAX") :
+      mode == CLOCK_RADAR_SHMU ? "SK" : (englishLanguage() ? "CZ" : "ČR");
   char range[20];
-  if (radiusKm == 0) snprintf(range, sizeof(range), "%s", slovak ? "SK" : (englishLanguage() ? "CZ" : "ČR"));
+  if (radiusKm == 0) snprintf(range, sizeof(range), "%s", overview);
   else snprintf(range, sizeof(range), "%u km", radiusKm);
   if (frameTime != nullptr && frameTime[0] != '\0')
     snprintf(title, sizeof(title), "%s - %s - %s%s%s", provider, range, timePrefix, frameTime, timeSuffix);

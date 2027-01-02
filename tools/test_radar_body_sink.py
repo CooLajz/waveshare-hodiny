@@ -6,7 +6,7 @@ import tempfile
 import sys
 root=Path(__file__).resolve().parents[1]
 src=(root/'WaveshareHodiny/ChmiRadarService.cpp').read_text()
-body=src[src.index('class RadarBodySink'):src.index('\nbool latestSlovakNames')]
+body=src[src.index('class RadarBodySink'):src.index('\nbool latestNrdNames')]
 harness=r'''
 #include <cstdint>
 #include <cstring>

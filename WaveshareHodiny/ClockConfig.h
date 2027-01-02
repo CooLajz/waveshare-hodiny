@@ -36,8 +36,9 @@ constexpr size_t CLOCK_METRIC_COLOR_POINT_COUNT = 10;
 // Schema 31 appends the configurable daily firmware update time.
 // Schema 32 appends the CHMI radar product selection.
 // Schema 33 appends recurring alarms, master switch and occurrence bookkeeping.
-// Schema 34 uses two reserved bytes for the radar mode and missing-data hatching.
-constexpr uint32_t CLOCK_CONFIG_SCHEMA_VERSION = 34;
+// Schema 34 uses three reserved bytes for provider, hatching and Polish product.
+// Schema 35 stores display choices in the two unused bytes before radarSource.
+constexpr uint32_t CLOCK_CONFIG_SCHEMA_VERSION = 35;
 
 enum ClockLanguage : uint8_t {
   CLOCK_LANGUAGE_UNSET = 0,
@@ -55,6 +56,15 @@ enum ClockRadarMode : uint8_t {
   CLOCK_RADAR_CHMI = 1,
   CLOCK_RADAR_SHMU = 2,
   CLOCK_RADAR_OFF = 3,
+  CLOCK_RADAR_IMGW = 4,
+};
+
+enum ClockRadarPalette : uint8_t {
+  CLOCK_PALETTE_AUTO, CLOCK_PALETTE_CHMI, CLOCK_PALETTE_SHMU, CLOCK_PALETTE_IMGW
+};
+
+enum ClockRadarLegend : uint8_t {
+  CLOCK_LEGEND_HIDDEN = 0, CLOCK_LEGEND_LEFT = 1, CLOCK_LEGEND_BOTTOM = 2, CLOCK_LEGEND_RIGHT = 3
 };
 
 enum ClockRadarSource : uint8_t {
@@ -62,6 +72,13 @@ enum ClockRadarSource : uint8_t {
   CLOCK_RADAR_SOURCE_MAX_Z_MASKED = 1,
   // Derived from the selected provider. radarSource stores the Czech product.
   CLOCK_RADAR_SOURCE_SHMU = 2,
+  CLOCK_RADAR_SOURCE_IMGW = 3,
+  CLOCK_RADAR_SOURCE_IMGW_SRI = 4,
+};
+
+enum ClockPolishRadarProduct : uint8_t {
+  CLOCK_IMGW_CMAX = 0,
+  CLOCK_IMGW_SRI = 1,
 };
 
 enum ClockLocationCountry : uint8_t {
@@ -69,6 +86,7 @@ enum ClockLocationCountry : uint8_t {
   CLOCK_LOCATION_COUNTRY_CZECHIA = 1,
   CLOCK_LOCATION_COUNTRY_OTHER = 2,
   CLOCK_LOCATION_COUNTRY_SLOVAKIA = 3,
+  CLOCK_LOCATION_COUNTRY_POLAND = 4,
 };
 
 enum ClockSecondEffect : uint8_t {
@@ -265,11 +283,12 @@ struct ClockConfig {
   uint16_t forecastReserved = 0; // Reserved alignment.
   char forecastTemperatureEntityId[CLOCK_ENTITY_ID_LENGTH] = "";
   uint16_t firmwareUpdateMinuteOfDay = 250; // Local time, default 04:10.
-  uint16_t firmwareUpdateReserved = 0;
+  uint8_t radarPalette = CLOCK_PALETTE_AUTO;
+  uint8_t radarLegend = CLOCK_LEGEND_HIDDEN;
   uint8_t radarSource = CLOCK_RADAR_SOURCE_MAX_Z;
   uint8_t radarMode = CLOCK_RADAR_AUTO;
   uint8_t radarHatching = 0;
-  uint8_t radarSourceReserved = 0;
+  uint8_t radarPolishProduct = CLOCK_IMGW_CMAX;
   AlarmSettings alarms;
 };
 
@@ -283,12 +302,15 @@ static_assert(offsetof(ClockConfig, language) == 2106 &&
                   offsetof(ClockConfig, forecastDisplaySeconds) == 2752 &&
                   offsetof(ClockConfig, forecastTemperatureEntityId) == 2756 &&
                   offsetof(ClockConfig, firmwareUpdateMinuteOfDay) == 2884 &&
+                  offsetof(ClockConfig, radarPalette) == 2886 &&
+                  offsetof(ClockConfig, radarLegend) == 2887 &&
                   offsetof(ClockConfig, radarSource) == 2888 &&
                   offsetof(ClockConfig, radarMode) == 2889 &&
                   offsetof(ClockConfig, radarHatching) == 2890 &&
+                  offsetof(ClockConfig, radarPolishProduct) == 2891 &&
                   offsetof(ClockConfig, alarms) == 2892 &&
                   sizeof(ClockConfig) == 2952,
-              "Schema 34 must preserve the size and offsets of schema 33.");
+              "Schema 35 must preserve the layout of schemas 33 and 34.");
 
 bool clockConfigBegin();
 bool clockConfigLoad(ClockConfig &config);

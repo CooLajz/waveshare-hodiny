@@ -57,14 +57,30 @@ hydrometeorologickým ústavem. Data nejsou součástí licence zdrojového kód
 vyžadují uvedení zdroje.
 
 Zdroje:
+- https://opendata.chmi.cz/meteorology/weather/radar/composite/maxz/hdf5/
+- https://opendata.chmi.cz/meteorology/weather/radar/composite/pseudocappi2km/hdf5/
+- https://opendata.chmi.cz/meteorology/weather/radar/scl/scl-dbz-mmh.png
 - https://opendata.chmi.cz/meteorology/weather/radar/composite/maxz/png/
 - https://opendata.chmi.cz/meteorology/weather/radar/composite/maxz/png_masked/
+
+## Radarové kompozity Slovenska a Polska
+
+Slovenský ZMAX poskytuje SHMÚ pod licencí [CC BY 4.0](https://opendata.shmu.sk/README.txt).
+Polské produkty [POLRAD CMAX](https://danepubliczne.imgw.pl/pl/datastore?product=HVD_COMPO_CMAX_250.comp.cmax)
+a [POLRAD SRI](https://danepubliczne.imgw.pl/pl/datastore?product=HVD_COMPO_SRI.comp.sri) pocházejí z veřejných dat IMGW-PIB.
+Server převádí měření do společné projekce. Hodiny přiřazují barvy podle
+legend ČHMÚ, [SHMÚ](https://www.shmu.sk/img/radary/data.cmax.png)
+a IMGW-PIB POLCOMP CMAX a SRI. Odstíny jsou převedeny do RGB565.
+
+Źródłem pochodzenia danych jest Instytut Meteorologii i Gospodarki Wodnej – Państwowy Instytut Badawczy. Dane Instytutu Meteorologii i Gospodarki Wodnej – Państwowego Instytutu Badawczego zostały przetworzone.
 
 ## Mapový podklad meteoradaru
 
 Obrys České republiky vychází z volně použitelných dat Natural Earth 1:10m,
-zjednodušených v projektu MeteoPlaneRadar. Souřadnice měst pocházejí z
-GeoNames a podléhají licenci CC BY 4.0.
+zjednodušených v projektu MeteoPlaneRadar. Obrysy Slovenska a Polska vznikly
+zjednodušením hranic Natural Earth 1:10m v generátorech projektu. Souřadnice a
+názvy měst pocházejí z GeoNames pod licencí [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Generátory vybírají města a upravují názvy a zkratky pro rozlišení displeje.
 
 Zdroje: https://www.naturalearthdata.com/ · https://www.geonames.org/ ·
 https://github.com/petus/MeteoPlaneRadar

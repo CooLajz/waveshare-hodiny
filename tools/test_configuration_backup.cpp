@@ -70,16 +70,23 @@ void testMigration() {
   strcpy(current.homeAssistantToken,"synthetic-test-token");
   const struct { uint32_t schema; size_t prefix; } cases[] = {
       {20,2096},{24,2108},{25,2108},{26,2108},{27,2452},{28,2688},{29,2752},{30,2884},
-      {31,2888},{32,2892},{33,2952}};
+      {31,2888},{32,2892},{33,2952},{34,2952}};
   for(auto test:cases){
     std::vector<uint8_t> record(test.prefix+12);
     uint32_t magic=0x57484346;memcpy(record.data(),&magic,4);memcpy(record.data()+4,&test.schema,4);
     memcpy(record.data()+8,&current,test.prefix);memcpy(record.data()+8,&test.schema,4);
-    if (test.schema >= 32) {
+    if (test.schema >= 31) {
+      record[8 + offsetof(ClockConfig, radarPalette)] = 0xff;
+      record[8 + offsetof(ClockConfig, radarLegend)] = 0xff;
+    }
+    if (test.schema >= 32 && test.schema < 34) {
       // Older versions did not validate these reserved bytes.
       record[8 + offsetof(ClockConfig, radarMode)] = 0xff;
       record[8 + offsetof(ClockConfig, radarHatching)] = 0xff;
+      record[8 + offsetof(ClockConfig, radarPolishProduct)] = 0xff;
     }
+    if (test.schema == 34)
+      record[8 + offsetof(ClockConfig, radarPolishProduct)] = 0xff;
     if(test.schema==25)record[8+2106]=1;
     uint32_t hash=checksum(record.data()+8,test.prefix);memcpy(record.data()+8+test.prefix,&hash,4);
     const auto before=fakeNvs::values;
@@ -87,7 +94,8 @@ void testMigration() {
     assert(decoded.schemaVersion==CLOCK_CONFIG_SCHEMA_VERSION);assert(!decoded.forecastTemperatureEntityId[0]);assert(decoded.forecastDisplaySeconds==20);assert(!strcmp(decoded.homeAssistantToken,"synthetic-test-token"));
     if(test.schema==25)assert(decoded.language==CLOCK_LANGUAGE_ENGLISH);
     assert(decoded.radarMode == CLOCK_RADAR_AUTO);
-    assert(!decoded.radarHatching);
+    assert(!decoded.radarLegend && !decoded.radarPalette);
+    assert(!decoded.radarHatching && decoded.radarPolishProduct == CLOCK_IMGW_CMAX);
     assert(fakeNvs::values==before); // Decoder must be pure, including migrations.
     if (test.schema == 33) testLegacyRadarBackup(record);
     record[12]^=1;assert(!clockConfigDecodeRecord(record.data(),record.size(),decoded));
@@ -226,8 +234,12 @@ void testCompleteSnapshot() {
   ClockConfig source; clockConfigApplyDefaults(source);
   source.dataSource=CLOCK_DATA_SOURCE_HOME_ASSISTANT;
   source.radarSource=CLOCK_RADAR_SOURCE_MAX_Z_MASKED;
-  source.radarMode=CLOCK_RADAR_SHMU;
+  source.radarMode=CLOCK_RADAR_IMGW;
+  source.radarPolishProduct=CLOCK_IMGW_SRI;
+  source.openMeteoCountry=CLOCK_LOCATION_COUNTRY_POLAND;
   source.radarHatching=1;
+  source.radarPalette=CLOCK_PALETTE_SHMU;
+  source.radarLegend=CLOCK_LEGEND_RIGHT;
   source.alarms.entries[0]={435,31,1}; source.alarms.entries[11]={510,96,1};
   source.alarms.skippedEpoch=1791781500; source.alarms.lastMinuteKey=66200000;
   strcpy(source.homeAssistantUrl,"http://synthetic.invalid:8123");
@@ -278,8 +290,11 @@ void testCompleteSnapshot() {
   uint8_t plain[SETTINGS_IMAGE_CAPACITY];size_t size;BackupMetadata header;
   assert(backupDecrypt(file,strlen(file),"synthetic-password",header,plain,sizeof(plain),size));
   assert(settingsImport(plain,size));ClockConfig restored;assert(clockConfigLoad(restored));assert(!strcmp(restored.forecastTemperatureEntityId,"sensor.forecast_temperature"));assert(restored.forecastDisplaySeconds==37);assert(restored.radarSource==CLOCK_RADAR_SOURCE_MAX_Z_MASKED);assert(restored.clockDisplaySeconds==0&&restored.radarDisplaySeconds==0);
-  assert(restored.radarMode == CLOCK_RADAR_SHMU);
+  assert(clockConfigEffectiveRadarSource(restored) == CLOCK_RADAR_SOURCE_IMGW_SRI);
   assert(restored.radarHatching == 1);
+  assert(restored.radarPalette == CLOCK_PALETTE_SHMU && restored.radarLegend == CLOCK_LEGEND_RIGHT);
+  assert(restored.radarPolishProduct == CLOCK_IMGW_SRI);
+  assert(restored.radarMode == CLOCK_RADAR_IMGW && restored.openMeteoCountry == CLOCK_LOCATION_COUNTRY_POLAND);
   assert(!memcmp(&restored.alarms,&source.alarms,sizeof(AlarmSettings)));
   assert(!strcmp(restored.homeAssistantToken,source.homeAssistantToken));
   assert(!strcmp(restored.tmepExportKey,source.tmepExportKey));
@@ -298,6 +313,9 @@ void testCompleteSnapshot() {
   assert(!memcmp(credential,readCredential,56));assert(settingsTransactionCommit());
   settingsStoreTestReset();assert(settingsStoreBegin());assert(clockConfigLoad(restored));
   assert(restored.radarHatching == 1);
+  assert(restored.radarPalette == CLOCK_PALETTE_SHMU && restored.radarLegend == CLOCK_LEGEND_RIGHT);
+  assert(restored.radarPolishProduct == CLOCK_IMGW_SRI);
+  assert(restored.radarMode == CLOCK_RADAR_IMGW && restored.openMeteoCountry == CLOCK_LOCATION_COUNTRY_POLAND);
   assert(!memcmp(&restored.alarms,&source.alarms,sizeof(AlarmSettings)));
   assert(!strcmp(restored.homeAssistantToken,source.homeAssistantToken));
   assert(!strcmp(restored.leftValue.preset, "auto") && restored.leftSide.name[0] == '\0');
@@ -309,10 +327,13 @@ void testCompleteSnapshot() {
   restoredAppearance.unitProfile=WeatherUnitProfile::American;
   restoredAppearance.decimalSeparator = DecimalSeparator::Comma;
   assert(clockAppearanceSave(restoredAppearance));
+  restored.radarMode = CLOCK_RADAR_SHMU;  // Manual SK overrides the saved PL location.
   restored.radarHatching = 0;
   assert(clockConfigSave(restored));
   assert(settingsExport(snapshot,sizeof(snapshot),snapshotLength));
   assert(backupEncrypt(snapshot,snapshotLength,"synthetic-password",meta,file,sizeof(file)));
+  restored.radarPolishProduct = CLOCK_IMGW_CMAX;
+  restored.radarMode = CLOCK_RADAR_OFF;
   restored.radarHatching = 1;
   assert(clockConfigSave(restored));
   restoredAppearance.unitProfile=WeatherUnitProfile::Metric;
@@ -327,7 +348,9 @@ void testCompleteSnapshot() {
   assert(restoredAppearance.decimalSeparator == DecimalSeparator::Comma);
   assert(restoredAppearance.retroProgressMin==appearance.retroProgressMin);
   assert(clockConfigLoad(restored));
-  assert(!restored.radarHatching);
+  assert(!restored.radarHatching && restored.radarPolishProduct == CLOCK_IMGW_SRI);
+  assert(restored.radarMode == CLOCK_RADAR_SHMU && restored.openMeteoCountry == CLOCK_LOCATION_COUNTRY_POLAND);
+  assert(clockConfigEffectiveRadarSource(restored) == CLOCK_RADAR_SOURCE_SHMU);
   assert(restored.metricAColorScale.points[0].value==source.metricAColorScale.points[0].value);
   assert(settingsTransactionCommit());
   restoredAppearance.unitProfile=WeatherUnitProfile::Metric;

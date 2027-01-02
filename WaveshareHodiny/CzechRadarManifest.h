@@ -1,5 +1,5 @@
 #pragma once
-#include "SlovakRadarManifest.h"
+#include "NrdRadarManifest.h"
 #include <cstdint>
 
 namespace czechRadar {
@@ -7,11 +7,11 @@ constexpr size_t MAX_FRAMES = 15;
 struct Frame {
   char name[48] = {};
   time_t time = 0;
-  slovakRadar::Image image;
+  nrdRadar::Image image;
 };
 inline const char *product(bool masked) { return masked ? "maxz-masked" : "maxz"; }
 inline bool parse(const char *json, bool masked, time_t now, Frame *frames, size_t &count) {
-  using namespace slovakRadar;
+  using namespace nrdRadar;
   count = 0;
   if (now < 1700000000) return false;
   cJSON *root = cJSON_Parse(json);

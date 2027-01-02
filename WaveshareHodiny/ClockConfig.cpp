@@ -223,7 +223,7 @@ void normalizeConfig(ClockConfig &config) {
       config.language, static_cast<uint8_t>(CLOCK_LANGUAGE_UNSET),
       static_cast<uint8_t>(CLOCK_LANGUAGE_ENGLISH));
   if (config.openMeteoCountry < CLOCK_LOCATION_COUNTRY_CZECHIA ||
-      config.openMeteoCountry > CLOCK_LOCATION_COUNTRY_SLOVAKIA) {
+      config.openMeteoCountry > CLOCK_LOCATION_COUNTRY_POLAND) {
     // Verze 1.5.5 i všechna dosavadní vývojová schémata byla určená české
     // komunitě. Konfigurace bez uložené země proto při migraci dostane CZ.
     // Každé nové vyhledání už ukládá výslovný country_code z Open-Meteo.
@@ -299,6 +299,7 @@ ClockRadarMode clockConfigEffectiveRadarMode(const ClockConfig &config) {
   if (config.radarMode == CLOCK_RADAR_AUTO) {
     if (config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_CZECHIA) return CLOCK_RADAR_CHMI;
     if (config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_SLOVAKIA) return CLOCK_RADAR_SHMU;
+    if (config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_POLAND) return CLOCK_RADAR_IMGW;
     return CLOCK_RADAR_OFF;
   }
   return static_cast<ClockRadarMode>(config.radarMode);
@@ -306,12 +307,17 @@ ClockRadarMode clockConfigEffectiveRadarMode(const ClockConfig &config) {
 
 bool clockConfigRadarAvailable(const ClockConfig &config) {
   const auto mode = clockConfigEffectiveRadarMode(config);
-  return mode == CLOCK_RADAR_CHMI || mode == CLOCK_RADAR_SHMU;
+  return mode == CLOCK_RADAR_CHMI || mode == CLOCK_RADAR_SHMU || mode == CLOCK_RADAR_IMGW;
 }
 
 uint8_t clockConfigEffectiveRadarSource(const ClockConfig &config) {
-  return clockConfigEffectiveRadarMode(config) == CLOCK_RADAR_SHMU
-      ? CLOCK_RADAR_SOURCE_SHMU : config.radarSource;
+  switch (clockConfigEffectiveRadarMode(config)) {
+    case CLOCK_RADAR_SHMU: return CLOCK_RADAR_SOURCE_SHMU;
+    case CLOCK_RADAR_IMGW:
+      return config.radarPolishProduct == CLOCK_IMGW_SRI ? CLOCK_RADAR_SOURCE_IMGW_SRI
+                                                         : CLOCK_RADAR_SOURCE_IMGW;
+    default: return config.radarSource;
+  }
 }
 
 bool clockAppearanceLoad(ClockAppearanceConfig &appearance,
@@ -554,7 +560,7 @@ bool clockConfigBegin() {
 
 bool clockConfigSchemaSupported(uint32_t schema) {
   return schema == CLOCK_CONFIG_SCHEMA_VERSION || schema == 20 ||
-         (schema >= 24 && schema <= 33);
+         (schema >= 24 && schema <= 34);
 }
 
 bool clockConfigValidate(const ClockConfig &c) {
@@ -586,13 +592,14 @@ bool clockConfigValidate(const ClockConfig &c) {
   }
 #undef VALID_BOOL
 #undef VALID_TEXT
-  if (c.radarMode > CLOCK_RADAR_OFF || c.radarHatching > 1 ||
-      c.radarSource > CLOCK_RADAR_SOURCE_MAX_Z_MASKED ||
+  if (c.radarPalette > CLOCK_PALETTE_IMGW || c.radarLegend > CLOCK_LEGEND_RIGHT ||
+      c.radarMode > CLOCK_RADAR_IMGW || c.radarHatching > 1 ||
+      c.radarPolishProduct > CLOCK_IMGW_SRI || c.radarSource > CLOCK_RADAR_SOURCE_MAX_Z_MASKED ||
       c.firmwareUpdateMinuteOfDay >= 1440 ||
       c.schemaVersion != CLOCK_CONFIG_SCHEMA_VERSION || c.dataSource > 1 ||
       c.weatherIconStyle > 2 || c.nightVisualMode > 1 || c.timeFont > 3 ||
       c.dateFormat > 5 || c.timeColonEffect > 2 || c.secondEffect > 2 ||
-      c.language > 2 || c.openMeteoCountry > CLOCK_LOCATION_COUNTRY_SLOVAKIA || c.dayBrightness < 1 || c.dayBrightness > 100 ||
+      c.language > 2 || c.openMeteoCountry > CLOCK_LOCATION_COUNTRY_POLAND || c.dayBrightness < 1 || c.dayBrightness > 100 ||
       c.nightBrightness < 1 || c.nightBrightness > 100 ||
       c.sunriseOffsetMinutes < -60 || c.sunriseOffsetMinutes > 60 || c.sunriseOffsetMinutes % 15 ||
       c.sunsetOffsetMinutes < -60 || c.sunsetOffsetMinutes > 60 || c.sunsetOffsetMinutes % 15 ||
@@ -682,18 +689,30 @@ bool clockConfigDecodeRecord(const void *data, size_t storedSize, ClockConfig &c
   const bool readComplete = data && supportedSize;
   if (!readComplete) return false;
   memcpy(&record, data, storedSize);
-  // Schema 33 has the same layout. Verify the original bytes before replacing
+  // Schemas 33 and 34 have the same size. Verify the original bytes before replacing
   // the former reserved bytes, which were not validated by older firmware.
   if (storedSize == sizeof(record) &&
       record.magic == CONFIG_MAGIC &&
-      (record.schemaVersion == CLOCK_CONFIG_SCHEMA_VERSION || record.schemaVersion == 33) &&
+      (record.schemaVersion >= 33 && record.schemaVersion <= CLOCK_CONFIG_SCHEMA_VERSION) &&
       record.config.schemaVersion == record.schemaVersion &&
       record.checksum == configChecksum(record.config)) {
     config = record.config;
-    if (record.schemaVersion == 33) {
+    if (record.schemaVersion < 35) {
+      // IMGW was not part of the published schema 34. Its product byte was
+      // reserved, so do not import an internal-build choice from that byte.
+      if (record.schemaVersion == 34 &&
+          (config.radarMode > CLOCK_RADAR_OFF ||
+           config.openMeteoCountry > CLOCK_LOCATION_COUNTRY_SLOVAKIA))
+        return false;
       config.schemaVersion = CLOCK_CONFIG_SCHEMA_VERSION;
+      config.radarPalette = CLOCK_PALETTE_AUTO;
+      config.radarLegend = CLOCK_LEGEND_HIDDEN;
+      config.radarPolishProduct = CLOCK_IMGW_CMAX;
+    }
+    if (record.schemaVersion == 33) {
       config.radarMode = CLOCK_RADAR_AUTO;
       config.radarHatching = 0;
+      config.radarPolishProduct = CLOCK_IMGW_CMAX;
     }
     if (!clockConfigValidate(config)) return false;
     normalizeConfig(config);
@@ -707,9 +726,12 @@ bool clockConfigDecodeRecord(const void *data, size_t storedSize, ClockConfig &c
       legacyV32.schemaVersion == 32 && embeddedSchemaV32 == 32 &&
       legacyV32.checksum == bytesChecksum(legacyV32.config, sizeof(legacyV32.config))) {
     memcpy(&config, legacyV32.config, sizeof(legacyV32.config));
+    config.radarPalette = CLOCK_PALETTE_AUTO;
+    config.radarLegend = CLOCK_LEGEND_HIDDEN;
     config.schemaVersion = CLOCK_CONFIG_SCHEMA_VERSION;
     config.radarMode = CLOCK_RADAR_AUTO;
     config.radarHatching = 0;
+    config.radarPolishProduct = CLOCK_IMGW_CMAX;
     if (!clockConfigValidate(config)) return false;
     normalizeConfig(config);
     return true;
@@ -722,6 +744,8 @@ bool clockConfigDecodeRecord(const void *data, size_t storedSize, ClockConfig &c
       legacyV31.schemaVersion == 31 && embeddedSchemaV31 == 31 &&
       legacyV31.checksum == bytesChecksum(legacyV31.config, sizeof(legacyV31.config))) {
     memcpy(&config, legacyV31.config, sizeof(legacyV31.config));
+    config.radarPalette = CLOCK_PALETTE_AUTO;
+    config.radarLegend = CLOCK_LEGEND_HIDDEN;
     config.schemaVersion = CLOCK_CONFIG_SCHEMA_VERSION;
     if (!clockConfigValidate(config)) return false;
     normalizeConfig(config);

@@ -887,6 +887,7 @@ const char *radarModeName(uint8_t mode) {
     case CLOCK_RADAR_AUTO: return "auto";
     case CLOCK_RADAR_CHMI: return "chmi";
     case CLOCK_RADAR_SHMU: return "shmu";
+    case CLOCK_RADAR_IMGW: return "imgw";
     default: return "off";
   }
 }
@@ -1582,7 +1583,8 @@ void handleGetConfig() {
   result += F(",\"openMeteoLongitude\":");
   result += String(config.openMeteoLongitude, 5);
   result += F(",\"openMeteoCountry\":\"");
-  result += config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_SLOVAKIA ? F("SK")
+  result += config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_POLAND ? F("PL")
+      : config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_SLOVAKIA ? F("SK")
       : config.openMeteoCountry == CLOCK_LOCATION_COUNTRY_CZECHIA ? F("CZ") : F("OTHER");
   result += F("\",\"radarAvailable\":");
   result += clockConfigRadarAvailable(config) ? F("true") : F("false");
@@ -1597,6 +1599,13 @@ void handleGetConfig() {
   result += config.radarFrameCount;
   result += F(",\"radarSource\":");
   result += config.radarSource;
+  result += F(",\"radarPolishProduct\":\"");
+  result += config.radarPolishProduct == CLOCK_IMGW_SRI ? F("sri") : F("cmax");
+  result += '"';
+  result += F(",\"radarPalette\":");
+  result += config.radarPalette;
+  result += F(",\"radarLegend\":");
+  result += config.radarLegend;
   result += F(",\"alarmsEnabled\":");
   result += config.alarms.enabled ? F("true") : F("false");
   result += F(",\"alarms\":[");
@@ -2153,6 +2162,8 @@ void handleSaveConfig() {
     config.openMeteoCountry = CLOCK_LOCATION_COUNTRY_CZECHIA;
   else if (openMeteoCountry == "SK")
     config.openMeteoCountry = CLOCK_LOCATION_COUNTRY_SLOVAKIA;
+  else if (openMeteoCountry == "PL")
+    config.openMeteoCountry = CLOCK_LOCATION_COUNTRY_POLAND;
   else if (openMeteoCountry == "OTHER" || openMeteoCountry.length() == 2)
     config.openMeteoCountry = CLOCK_LOCATION_COUNTRY_OTHER;
   else {
@@ -2164,6 +2175,7 @@ void handleSaveConfig() {
     if (mode == "auto") config.radarMode = CLOCK_RADAR_AUTO;
     else if (mode == "chmi") config.radarMode = CLOCK_RADAR_CHMI;
     else if (mode == "shmu") config.radarMode = CLOCK_RADAR_SHMU;
+    else if (mode == "imgw") config.radarMode = CLOCK_RADAR_IMGW;
     else if (mode == "off") config.radarMode = CLOCK_RADAR_OFF;
     else {
       sendError(400, F("Výběr meteoradaru není platný."));
@@ -2176,6 +2188,26 @@ void handleSaveConfig() {
     return;
   }
   config.radarRadiusKm = static_cast<uint16_t>(radarRadiusKm);
+  auto radarChoice = [&](const char *name, uint8_t maximum, uint8_t &field) {
+    if (!server.hasArg(name)) return true;
+    const String value = server.arg(name);
+    if (value.length() != 1 || value[0] < '0' || value[0] > '0' + maximum) return false;
+    field = value[0] - '0';
+    return true;
+  };
+  if (!radarChoice("radarPalette", CLOCK_PALETTE_IMGW, config.radarPalette) ||
+      !radarChoice("radarLegend", CLOCK_LEGEND_RIGHT, config.radarLegend)) {
+    sendError(400, F("Barevná škála nebo umístění legendy není platné."));
+    return;
+  }
+  if (server.hasArg("radarPolishProduct")) {
+    const String product = server.arg("radarPolishProduct");
+    if (product != "cmax" && product != "sri") {
+      sendError(400, F("Varianta snímku IMGW není platná."));
+      return;
+    }
+    config.radarPolishProduct = product == "sri" ? CLOCK_IMGW_SRI : CLOCK_IMGW_CMAX;
+  }
   if (server.hasArg("radarSource")) {
     const String source = server.arg("radarSource");
     if (source != "0" && source != "1") {
@@ -3081,7 +3113,13 @@ void handleDiagnostics() {
   result += radarModeName(config.radarMode);
   result += F("\",\"provider\":\"");
   result += radarModeName(clockConfigEffectiveRadarMode(config));
+  result += F("\",\"radarPolishProduct\":\"");
+  result += config.radarPolishProduct == CLOCK_IMGW_SRI ? F("sri") : F("cmax");
   result += '"';
+  result += F(",\"radarPalette\":");
+  result += config.radarPalette;
+  result += F(",\"radarLegend\":");
+  result += config.radarLegend;
   result += F(",\"location\":\"");
   result += jsonEscape(config.openMeteoCity);
   result += F("\",\"latitude\":");

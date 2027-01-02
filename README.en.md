@@ -8,7 +8,7 @@ The [Waveshare ESP32-S3-Touch-LCD-2.8C](https://docs.waveshare.com/ESP32-S3-Touc
 is also supported starting with version 2.1.0. Both boards use one shared
 firmware image with automatic model detection; no board selection is needed.
 It displays time, date, weather, temperatures, additional sensor values and
-precipitation radar data from CHMI (Czechia) or SHMU (Slovakia).
+precipitation radar data from CHMI (Czechia), SHMU (Slovakia) or IMGW (Poland).
 Values can come from Open-Meteo without an account, optionally extended with
 personal TMEP.cz sensors, or from Home Assistant. Appearance, data sources,
 location, radar, brightness, animations and updates are configured in a web
@@ -74,9 +74,9 @@ a page; all-zero durations leave the current page unchanged even when enabled.
   smooth color scales,
 - static and animated weather icons based on Meteocons,
 - a separate twelve-hour Open-Meteo forecast page with current conditions in the center,
-- automatic or manual CHMI/SHMU radar selection and an option to disable radar,
+- automatic or manual CHMI/SHMU/IMGW radar selection and an option to disable radar,
 - CHMI MAX Z (default) or masked MAX Z, which lightens areas where precipitation probably does not reach the ground,
-- CHMI/SHMU precipitation radar with Czech or Slovak maps, cities and 1–15 frames (SK: at most 10),
+- CHMI/SHMU/IMGW precipitation radar with Czech, Slovak or Polish maps, cities and 1–15 frames (up to 10 for SK and PL),
 - 25, 50, 100 and 200 km radar ranges plus a full-country view,
 - optional automatic rotation between clock, forecast and radar with independent durations,
 - two additional values such as CO₂, VOC, particulate matter, humidity,
@@ -390,16 +390,17 @@ display switched off or while a notification is active. A loading/unavailable
 radar is temporarily skipped without stalling clock/forecast rotation. Radar finishes its current animation
 cycle before leaving, so its configured duration is a minimum.
 
-### CHMI and SHMU precipitation radar
+### CHMI, SHMU and IMGW precipitation radar
 
 The **Precipitation radar** tab is always available in web settings.
 Choose a mode under **Radar selection** and save your changes.
 
 | Mode | Clock behavior |
 |---|---|
-| **Automatic by location** (default) | Uses CHMI in Czechia and SHMU in Slovakia. Elsewhere the radar page is hidden and frames are not downloaded. |
+| **Automatic by location** (default) | Uses CHMI in Czechia, SHMU in Slovakia and IMGW in Poland. Elsewhere the radar page is hidden and frames are not downloaded. |
 | **CHMI – Czechia** | Czech map with MAX Z or masked MAX Z, regardless of location. |
 | **SHMU – Slovakia** | Slovak map with ZMAX, regardless of location. |
+| **IMGW – Poland** | Polish map with cities and POLRAD CMAX or SRI frames, regardless of location. |
 | **Disabled** | Skips radar during manual navigation and automatic rotation and stops frame downloads. |
 
 Manual selection keeps your weather location and time zone. For example, keep
@@ -407,31 +408,55 @@ Manual selection keeps your weather location and time zone. For example, keep
 The 25, 50, 100 and 200 km views center on your saved location even across the
 border. If your city lies outside the selected radar map, zoomed views use the
 center of the selected country and omit the location marker. The whole-country
-view remains available. Both maps show borders and cities. The clock uses a supporting
+view remains available. All three maps show borders and cities. The clock uses a supporting
 server to process and retrieve radar data.
 
+**Color scale** previews the available palettes. **Automatic** uses the
+selected provider’s colors. Choose the Czech, Slovak or Polish scale to apply
+it to every country without downloading the measurements again. The Czech
+scale starts at 4 dBZ. Weaker echoes stay black. **Legend on display** is
+hidden by default. You can display it vertically on the left or right, or horizontally at the bottom.
+SRI uses mm/h and the other products use dBZ. Both settings are included
+in backups. Older backups restore automatic colors and a hidden legend.
+
+When the cache server is unavailable, the clock downloads Czech PNGs directly
+from CHMI. The frames and legend use Czech colors until numeric data returns.
+Your saved color preference stays unchanged.
+
 Areas without data stay black by default. Enable **Hatch areas without data**
-to mark areas beyond the Czech and Slovak radar grids with gray lines in
-zoomed views. On the Slovak map the lines also mark missing observations.
+to mark areas beyond the radar grids with gray lines in
+zoomed views. For numeric data the lines also mark missing observations.
 Backups preserve this setting. Restoring an older backup without this setting
 turns hatching off.
 
-Slovak radar supports at most 10 frames. Settings of 11–15 use 10 for SK
+Slovak and Polish radar support up to 10 frames. Settings of 11–15 use 10 for SK and PL
 while preserving the Czech preference. A manifest whose latest
 measurement is older than 30 minutes is rejected. On failure the last prepared
 animation retains its original timestamps and diagnostics report the error.
 
-Upgrading from an older version retains automatic selection. If your previously
-saved Slovak location lacks the `SK` country code, search for your city,
-select it and save it once to enable automatic selection.
+For a Polish location, **Automatic by location** selects the Polish radar.
+Under **IMGW radar product**, keep **CMAX** (default) for the strongest echo
+in the column or select **SRI** for estimated precipitation intensity near
+the ground. Precipitation may evaporate before reaching the surface.
+Backups and country changes preserve the Polish product independently
+of the Czech mask preference.
 
-Slovak frames use an indexed RGB565 palette matching the SHMU legend, retaining
-one byte per pixel. City positions and raster sampling share pixel-center
+If you saved a Polish city before Poland was supported, search for it again
+and save it once to store the `PL` country code for automatic selection.
+Do the same for older Slovak locations without the `SK` code. Manual selection
+works with your existing location. The Poland overview shows regional capitals
+and selected landmarks. Zoom in to see more of the 97 cities.
+
+The server processes [IMGW-PIB data](https://danepubliczne.imgw.pl/pl/datastore?product=HVD_COMPO_CMAX_250.comp.cmax).
+See [source credits](THIRD_PARTY_NOTICES.md).
+
+The clock stores one byte per measurement and one extra bit per pixel for the
+masked Czech product. It applies the selected RGB565 palette when drawing each frame. City positions and raster sampling share pixel-center
 geometry.
 
 Slovak radar data: SHMU, [CC BY 4.0](https://opendata.shmu.sk/README.txt).
 Source frames are cached in PSRAM, so ordinary zoom changes require no new
-downloads. The SK source cache has a 1 MiB budget and keeps free memory in
+downloads. The SK and PL source cache has a 1 MiB budget and keeps free memory in
 reserve. Exceptionally large files may cause older sources to be released while
 prepared animation frames remain intact. A zoom change may then need to fetch
 the released sources again. Refreshing the same view downloads only missing
@@ -851,6 +876,19 @@ Choose a valid SemVer version and build in the separate release workflow:
 A release build must contain no Wi-Fi credentials and must keep Improv Serial
 available on both USB-C connectors. Publishing a release is a separate,
 explicitly authorized operation.
+
+## USB radar preview
+
+After time synchronization, send `RADARTEST PL 50` to the development firmware
+to preview the area around Jelenia Góra or `RADARTEST PL 50 SRI` to preview SRI. Choose `CZ`, `SK` or `PL` and a range of
+`25`, `50`, `100`, `200` or `0` for the whole country. The preview pauses
+automatic page rotation without saving a new location or radar selection.
+After the product (`MAX`, `MASK`, `ZMAX`, `CMAX`, `SRI`), optionally add the
+palette (0 automatic, 1 Czech, 2 Slovak, 3 Polish) and legend (0 off, 1 left,
+2 bottom, 3 right). For example, `RADARTEST PL 0 CMAX 0 3` shows Polish radar
+with a legend on the right.
+Send `SCREENSHOT` on the same connection to capture the preview. End it with
+`RADARTESTOFF` or wait two minutes.
 
 ## USB screenshots
 

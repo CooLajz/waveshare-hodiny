@@ -20,11 +20,13 @@
 #include "ChmiCa.h"
 #include "CzechMapData.h"
 #include "SlovakMapData.h"
-#include "SlovakRadarManifest.h"
+#include "PolishMapData.h"
+#include "NrdRadarManifest.h"
 #include "CzechRadarManifest.h"
 #include "RadarTlsClient.h"
-#include "SlovakRadarFrame.h"
-#include "SlovakRadarRendering.h"
+#include "NrdRadarFrame.h"
+#include "NrdRadarRendering.h"
+#include "RadarPalette.h"
 #include "FirmwareHubCa.h"
 #include <mbedtls/sha256.h>
 #include "NetworkCoordinator.h"
@@ -41,33 +43,43 @@ uint8_t requestedSource = CLOCK_RADAR_SOURCE_MAX_Z;
 uint8_t workerSource = CLOCK_RADAR_SOURCE_MAX_Z;
 bool requestedHatching = false;
 bool workerHatching = false;
+bool workerDirectPng = false;
+uint8_t requestedPalette = CLOCK_PALETTE_AUTO;
+uint8_t requestedLegend = CLOCK_LEGEND_HIDDEN;
 const char *radarIndexUrl() {
   return workerSource == CLOCK_RADAR_SOURCE_MAX_Z_MASKED ? MASKED_INDEX_URL : INDEX_URL;
 }
 constexpr char FILE_PREFIX[] = "pacz2gmaps3.z_max3d.";
-constexpr size_t FILE_NAME_CAPACITY = slovakRadar::PATH_CAPACITY;
-bool slovakSource() { return workerSource == CLOCK_RADAR_SOURCE_SHMU; }
-slovakRadar::Frame *slovakFrames = nullptr;
-czechRadar::Frame *czechFrames = nullptr;
-size_t czechFrameCount = 0;
-char (*czechProbeNames)[slovakRadar::PATH_CAPACITY] = nullptr;
+constexpr size_t FILE_NAME_CAPACITY = nrdRadar::PATH_CAPACITY;
+bool foreignRadar(uint8_t source) {
+  return source == CLOCK_RADAR_SOURCE_SHMU || source == CLOCK_RADAR_SOURCE_IMGW ||
+         source == CLOCK_RADAR_SOURCE_IMGW_SRI;
+}
+bool nrdSource() { return !workerDirectPng; }
+bool polishSri() { return workerSource == CLOCK_RADAR_SOURCE_IMGW_SRI; }
+bool polishSource() { return workerSource == CLOCK_RADAR_SOURCE_IMGW || polishSri(); }
+const nrd3::Grid &workerGrid() {
+  if (workerSource == CLOCK_RADAR_SOURCE_SHMU) return nrd3::SK;
+  if (polishSource()) return polishSri() ? nrd3::PL_SRI : nrd3::PL;
+  return workerSource == CLOCK_RADAR_SOURCE_MAX_Z_MASKED ? nrd3::CZ_MASKED : nrd3::CZ;
+}
+nrdRadar::Frame *nrdFrames = nullptr;
 czechRadar::Backend czechBackend;
-bool czechBatchUsesHelper = false;
-size_t slovakFrameCount = 0;
-void slovakCacheName(const slovakRadar::Frame &frame, char *name) {
+size_t nrdFrameCount = 0;
+void nrdCacheName(const nrdRadar::Frame &frame, char *name) {
   // Content hash covers both precipitation and coverage.
   strlcpy(name, frame.image.path, FILE_NAME_CAPACITY);
 }
-const slovakRadar::Frame *slovakFrame(const char *name) {
-  for (size_t i = 0; i < slovakFrameCount; ++i) {
+const nrdRadar::Frame *nrdFrame(const char *name) {
+  for (size_t i = 0; i < nrdFrameCount; ++i) {
     char expected[FILE_NAME_CAPACITY];
-    slovakCacheName(slovakFrames[i], expected);
-    if (strcmp(expected, name) == 0) return &slovakFrames[i];
+    nrdCacheName(nrdFrames[i], expected);
+    if (strcmp(expected, name) == 0) return &nrdFrames[i];
   }
   return nullptr;
 }
 // Download workspace; cached frames allocate only their actual compressed size.
-constexpr size_t PNG_CAPACITY = slovakRadar::FRAME_LIMIT;
+constexpr size_t PNG_CAPACITY = nrdRadar::FRAME_LIMIT;
 constexpr size_t MAX_ANIMATION_FRAME_COUNT = 15;
 constexpr size_t MAX_PENDING_REFRESH_FRAMES = 4;
 constexpr size_t DISPLAY_BUFFER_COUNT = 2;
@@ -140,7 +152,7 @@ bool reloadRequested = false;
 bool showBaseMapRequested = false;
 bool restartAnimationRequested = false;
 bool redNightMode = false;
-bool nightVisualRedrawRequested = false;
+bool visualRedrawRequested = false;
 size_t animationFrameCount = 0;
 int displayedFrame = -1;
 uint32_t generation = 0;
@@ -189,7 +201,7 @@ int imageWidth = 0;
 int imageHeight = 0;
 int sourceX[CHMI_RADAR_WIDTH] = {};
 int sourceY[CHMI_RADAR_HEIGHT] = {};
-slovakRadarRender::View slovakView{};
+nrdRadarRender::View nrdView{};
 int dataX1 = 0;
 int dataY0 = 0;
 uint16_t decodedLineCount = 0;
@@ -203,10 +215,10 @@ uint16_t rgb332ToRgb565(uint8_t color);
 uint16_t nightRadarColor(uint8_t color);
 void applyNightRadarPalette(uint16_t *buffer);
 uint8_t encodePreparedColor(uint16_t color) {
-  return slovakSource() ? slovakRadarRender::encode(color) : rgb565ToRgb332(color);
+  return rgb565ToRgb332(color);
 }
 uint16_t decodePreparedColor(uint8_t color) {
-  return slovakSource() ? slovakRadarRender::decode(color) : rgb332ToRgb565(color);
+  return rgb332ToRgb565(color);
 }
 
 bool ensurePngDecoder() {
@@ -219,8 +231,8 @@ bool ensurePngDecoder() {
 }
 
 unsigned long millisecondsUntilNextRefreshSlot() {
-  // SHMÚ manifest je levná kontrola; nezměněné snímky zůstávají v cache.
-  if (slovakSource()) return 60000UL;
+  // NRD3 manifest je levná kontrola; nezměněné snímky zůstávají v cache.
+  if (nrdSource()) return 60000UL;
   const time_t now = time(nullptr);
   if (now < VALID_TIME_THRESHOLD) return REFRESH_INTERVAL_MS;
   struct tm localTime = {};
@@ -264,13 +276,13 @@ long daysFromCivil(int year, unsigned month, unsigned day) {
 }
 
 int longitudeToX(float longitude) {
-  if (slovakSource()) return lround(slovakRadarRender::edgeX(longitude) - 0.5);
+  if (nrdSource()) return lround(nrdRadarRender::edgeX(longitude, workerGrid()) - 0.5);
   return lroundf((longitude - LON_LEFT) * (imageWidth - 1) /
                  (LON_RIGHT - LON_LEFT));
 }
 
 int latitudeToY(float latitude) {
-  if (slovakSource()) return lround(slovakRadarRender::edgeY(latitude) - 0.5);
+  if (nrdSource()) return lround(nrdRadarRender::edgeY(latitude, workerGrid()) - 0.5);
   const float top = mercatorY(LAT_TOP);
   const float bottom = mercatorY(LAT_BOTTOM);
   return lroundf((top - mercatorY(latitude)) * (imageHeight - 1) /
@@ -284,7 +296,20 @@ void setStatus(bool isLoading, const char *message) {
   portEXIT_CRITICAL(&stateMux);
 }
 
+void releaseUnusedFrames(size_t usedCount);
+void releasePendingWorkspace();
+size_t preparedBytes = RADAR_PIXEL_COUNT;
+
 bool ensureBuffers() {
+  // A mask is a separate plane. Only a source change crosses this boundary,
+  // after currentRequest has invalidated both the animation and pending slots.
+  const size_t bytes = RADAR_PIXEL_COUNT +
+      (nrdSource() && workerGrid().encoding == nrd3::MASKED ? RADAR_PIXEL_COUNT / 8 : 0);
+  if (preparedBytes != bytes) {
+    releaseUnusedFrames(0);
+    releasePendingWorkspace();
+    preparedBytes = bytes;
+  }
   for (uint16_t *&buffer : displayBuffers) {
     if (buffer == nullptr) {
       buffer = static_cast<uint16_t *>(allocateRadarMemory(
@@ -293,7 +318,7 @@ bool ensureBuffers() {
     }
     if (buffer == nullptr) return false;
   }
-  const size_t capacity = slovakSource() ? PNG_CAPACITY : 131072;
+  const size_t capacity = nrdSource() ? PNG_CAPACITY : 131072;
   if (pngBufferCapacity != capacity) {
     // No source decoder retains this workspace between requests.
     heap_caps_free(pngBuffer);
@@ -312,15 +337,15 @@ bool ensurePreparedFrame(size_t index) {
   if (index >= MAX_ANIMATION_FRAME_COUNT) return false;
   if (preparedFrames[index] == nullptr) {
     preparedFrames[index] = static_cast<uint8_t *>(allocateRadarMemory(
-        RADAR_PIXEL_COUNT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        preparedBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   }
   return preparedFrames[index] != nullptr;
 }
 
 // Source files are optional: prepared animation frames are never evicted.
-// Bound SK source retention independently of the server's worst-case file size.
+// Bound NRD3 source retention independently of the server's worst-case file size.
 bool reserveSourceCache(size_t extra) {
-  if (!slovakSource()) return true;
+  if (!nrdSource()) return true;
   constexpr size_t sourceBudget = 1024 * 1024;
   constexpr size_t freeReserve = 768 * 1024;
   auto fits = [&]() {
@@ -434,7 +459,7 @@ struct RadarHttpBatch {
   uint32_t started = millis(), requests = 0, bytes = 0;
   bool ownServer = false;
   RadarHttpBatch() {
-    client.setCACert(slovakSource() ? FIRMWARE_RELEASE_ROOT_CA : CHMI_ROOT_CA);
+    client.setCACert(nrdSource() ? FIRMWARE_RELEASE_ROOT_CA : CHMI_ROOT_CA);
     const char *headers[] = {"Transfer-Encoding"};
     http.collectHeaders(headers, 1);
     http.useHTTP10(false);
@@ -456,12 +481,12 @@ struct RadarHttpBatch {
   }
   bool begin(const String &url) {
     if (!guard) return false;
-    const bool helper = url.startsWith(String(slovakRadar::ORIGIN) + "/");
+    const bool helper = url.startsWith(String(nrdRadar::ORIGIN) + "/");
     if (helper != ownServer) { http.end(); client.stop(); }
     ownServer = helper;
     client.setCACert(helper ? FIRMWARE_RELEASE_ROOT_CA : CHMI_ROOT_CA);
     client.setHandshakeTimeout(15);
-    client.requestDeadline(helper && !slovakSource());
+    client.requestDeadline(helper && !foreignRadar(workerSource));
     http.setConnectTimeout(client.bounded ? 1000 : 6000);
     http.setTimeout(client.bounded ? 1000 : 15000);
     if (!http.begin(client, url)) return false;
@@ -553,10 +578,11 @@ bool appendRadarBuffer(const uint8_t *data, size_t size, void *context) {
   return true;
 }
 
-bool latestSlovakNames(char output[][FILE_NAME_CAPACITY], size_t &count,
-                       uint32_t revision) {
+bool latestNrdNames(char output[][FILE_NAME_CAPACITY], size_t &count,
+                       uint32_t revision, bool probe = false) {
   count = 0;
-  if (!httpBatch || !httpBatch->begin(slovakRadar::MANIFEST_URL)) return false;
+  const String url = String(nrdRadar::ORIGIN) + "/v3/" + workerGrid().country + "/manifest.json";
+  if (!httpBatch || !httpBatch->begin(url)) return false;
   constexpr size_t maxManifestBytes = 16384;
   char *body = static_cast<char *>(allocateRadarMemory(maxManifestBytes + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!body) { httpBatch->client.stop(); httpBatch->http.end(); return false; }
@@ -566,11 +592,12 @@ bool latestSlovakNames(char output[][FILE_NAME_CAPACITY], size_t &count,
   const size_t received = buffer.used;
   body[received] = '\0';
   bool valid = complete && requestMatches(revision) &&
-      slovakRadar::parse(body, time(nullptr), slovakFrames, slovakFrameCount);
+      nrdRadar::parse(body, time(nullptr), nrdFrames, nrdFrameCount, workerGrid());
   heap_caps_free(body);
   if (!valid) return false;
-  count = slovakFrameCount;
-  for (size_t i = 0; i < count; ++i) slovakCacheName(slovakFrames[i], output[i]);
+  count = nrdFrameCount;
+  if (probe) return true;
+  for (size_t i = 0; i < count; ++i) nrdCacheName(nrdFrames[i], output[i]);
   portENTER_CRITICAL(&stateMux);
   lastDownloadedBytes = received;
   strlcpy(latestIndexFile, output[count - 1], sizeof(latestIndexFile));
@@ -578,43 +605,9 @@ bool latestSlovakNames(char output[][FILE_NAME_CAPACITY], size_t &count,
   return true;
 }
 
-bool latestCzechNames(char output[][FILE_NAME_CAPACITY], size_t &count,
-                      uint32_t revision) {
-  count = 0;
-  const bool masked = workerSource == CLOCK_RADAR_SOURCE_MAX_Z_MASKED;
-  const String url = String(slovakRadar::ORIGIN) + "/v1/cz/" + czechRadar::product(masked) + "/manifest.json";
-  if (!httpBatch || !httpBatch->begin(url)) return false;
-  constexpr size_t limit = 16384;
-  char *body = static_cast<char *>(allocateRadarMemory(limit + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!body) { httpBatch->client.stop(); httpBatch->http.end(); return false; }
-  RadarBuffer buffer{reinterpret_cast<uint8_t *>(body)};
-  RadarBodySink sink(appendRadarBuffer, &buffer, limit, revision);
-  const bool complete = readRadarBody(sink);
-  body[buffer.used] = 0;
-  const bool valid = complete && requestMatches(revision) &&
-      czechRadar::parse(body, masked, time(nullptr), czechFrames, czechFrameCount);
-  heap_caps_free(body);
-  if (!valid) return false;
-  count = czechFrameCount;
-  for (size_t i = 0; i < count; ++i) strlcpy(output[i], czechFrames[i].name, FILE_NAME_CAPACITY);
-  return true;
-}
-
 bool latestFileNames(char output[][FILE_NAME_CAPACITY], size_t &count,
                      uint32_t revision) {
-  if (slovakSource()) return latestSlovakNames(output, count, revision);
-  czechBatchUsesHelper = false;
-  if (!czechBackend.fallback) {
-    if (latestCzechNames(output, count, revision)) {
-      czechBatchUsesHelper = true;
-      portENTER_CRITICAL(&stateMux);
-      strlcpy(latestIndexFile, output[count - 1], sizeof(latestIndexFile));
-      portEXIT_CRITICAL(&stateMux);
-      return true;
-    }
-    if (!requestMatches(revision)) return false;
-    failCzechBackend();
-  }
+  if (nrdSource()) return latestNrdNames(output, count, revision);
   count = 0;
   memset(output, 0,
          MAX_ANIMATION_FRAME_COUNT * FILE_NAME_CAPACITY * sizeof(char));
@@ -644,28 +637,28 @@ bool latestFileNames(char output[][FILE_NAME_CAPACITY], size_t &count,
 }
 
 bool downloadSinglePng(const char *fileName, size_t &outputSize,
-                 uint32_t revision, size_t offset = 0, bool helper = false) {
+                 uint32_t revision) {
   outputSize = 0;
-  const String url = String(slovakSource() || helper ? slovakRadar::ORIGIN : radarIndexUrl()) + fileName;
+  const String url = String(nrdSource() ? nrdRadar::ORIGIN : radarIndexUrl()) + fileName;
   portENTER_CRITICAL(&stateMux);
   strlcpy(currentFile, fileName, sizeof(currentFile));
   lastDownloadedBytes = 0;
   portEXIT_CRITICAL(&stateMux);
   if (!httpBatch || !httpBatch->begin(url)) return false;
-  const size_t limit = slovakSource() ? slovakRadar::FRAME_LIMIT : 131072;
-  RadarBuffer buffer{pngBuffer + offset};
+  const size_t limit = nrdSource() ? workerGrid().maxBytes() : 131072;
+  RadarBuffer buffer{pngBuffer};
   RadarBodySink sink(appendRadarBuffer, &buffer, limit, revision);
   const bool complete = readRadarBody(sink);
   outputSize = buffer.used;
   if (!complete) return false;
-  if (slovakSource()) return outputSize >= 2236 && memcmp(pngBuffer, "NRD2", 4) == 0;
+  if (nrdSource()) return outputSize >= workerGrid().dataOffset() && memcmp(pngBuffer, "NRD3", 4) == 0;
   static const uint8_t signature[] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a,
                                       '\n'};
   return outputSize >= sizeof(signature) &&
-         memcmp(pngBuffer + offset, signature, sizeof(signature)) == 0;
+         memcmp(pngBuffer, signature, sizeof(signature)) == 0;
 }
 
-bool verifySlovakImage(const slovakRadar::Image &image, size_t size, size_t offset) {
+bool verifyRadarImage(const nrdRadar::Image &image, size_t size, size_t offset) {
   if (size != image.bytes) return false;
   uint8_t digest[32];
   if (mbedtls_sha256(pngBuffer + offset, size, digest, 0) != 0) return false;
@@ -675,26 +668,14 @@ bool verifySlovakImage(const slovakRadar::Image &image, size_t size, size_t offs
 }
 
 bool downloadPng(const char *fileName, size_t &outputSize, uint32_t revision) {
-  if (!slovakSource()) {
-    if (czechBatchUsesHelper) {
-      const czechRadar::Frame *frame = nullptr;
-      for (size_t i = 0; i < czechFrameCount; ++i)
-        if (!strcmp(fileName, czechFrames[i].name)) frame = &czechFrames[i];
-      if (frame && downloadSinglePng(frame->image.path, outputSize, revision, 0, true) &&
-          verifySlovakImage(frame->image, outputSize, 0)) return true;
-      if (!requestMatches(revision)) return false;
-      failCzechBackend();
-      czechBatchUsesHelper = false;
-    }
-    return downloadSinglePng(fileName, outputSize, revision);
-  }
-  const auto *frame = slovakFrame(fileName);
+  if (!nrdSource()) return downloadSinglePng(fileName, outputSize, revision);
+  const auto *frame = nrdFrame(fileName);
   if (!frame || !downloadSinglePng(frame->image.path, outputSize, revision) ||
-      !verifySlovakImage(frame->image, outputSize, 0)) return false;
-  nrd2::Frame packed;
-  if (!packed.open(pngBuffer, outputSize) || packed.measured != frame->time) return false;
+      !verifyRadarImage(frame->image, outputSize, 0)) return false;
+  nrd3::Frame packed;
+  if (!packed.open(pngBuffer, outputSize, workerGrid()) || packed.measured != frame->time) return false;
   // Validate all rows before admitting the complete source frame into the cache.
-  for (unsigned y = 0; y < 550; ++y) {
+  for (unsigned y = 0; y < workerGrid().height; ++y) {
     if (!packed.validateRow(y) || !requestMatches(revision)) return false;
     if ((y & 31) == 0) { advanceAnimation(millis()); delay(1); }
   }
@@ -703,7 +684,7 @@ bool downloadPng(const char *fileName, size_t &outputSize, uint32_t revision) {
 
 bool downloadPngWithRetry(const char *fileName, size_t &outputSize,
                           uint32_t revision) {
-  constexpr uint8_t maxAttempts = 5;
+  const uint8_t maxAttempts = nrdSource() && !foreignRadar(workerSource) ? 2 : 5;
   for (uint8_t attempt = 0; attempt < maxAttempts; ++attempt) {
     if (downloadPng(fileName, outputSize, revision)) return true;
     if (!requestMatches(revision)) return false;
@@ -757,20 +738,11 @@ uint16_t blendRgb565(uint16_t background, uint16_t foreground,
   return static_cast<uint16_t>((red << 11) | (green << 5) | blue);
 }
 
-void blendMapPixel(uint16_t &pixel, uint16_t color, uint8_t opacity) {
-  pixel = blendRgb565(pixel, color, opacity);
-}
-
-void blendMapPixel(uint8_t &pixel, uint16_t color, uint8_t opacity) {
-  // SHMU uses indexed RGB565 colors; Czech frames retain RGB332.
-  pixel = encodePreparedColor(blendRgb565(decodePreparedColor(pixel), color, opacity));
-}
-
-template <typename Pixel>
-void setMapPixel(Pixel *buffer, int x, int y, uint16_t color,
+void setMapPixel(uint16_t *buffer, int x, int y, uint16_t color,
                  uint8_t opacity) {
   if (x >= 0 && x < CHMI_RADAR_WIDTH && y >= 0 && y < CHMI_RADAR_HEIGHT) {
-    blendMapPixel(buffer[y * CHMI_RADAR_WIDTH + x], color, opacity);
+    auto &pixel = buffer[y * CHMI_RADAR_WIDTH + x];
+    pixel = blendRgb565(pixel, color, opacity);
   }
 }
 
@@ -779,8 +751,7 @@ uint8_t lineOutCode(int x, int y) {
          (y < 0 ? 4 : 0) | (y >= CHMI_RADAR_HEIGHT ? 8 : 0);
 }
 
-template <typename Pixel>
-void drawMapLine(Pixel *buffer, int x0, int y0, int x1, int y1,
+void drawMapLine(uint16_t *buffer, int x0, int y0, int x1, int y1,
                  uint16_t color, uint8_t opacity) {
   uint8_t code0 = lineOutCode(x0, y0);
   uint8_t code1 = lineOutCode(x1, y1);
@@ -852,16 +823,14 @@ const uint8_t *mapGlyph(char character) {
                                                 : nullptr;
 }
 
-template <typename Pixel>
-void fillMapRect(Pixel *buffer, int x, int y, int width, int height,
+void fillMapRect(uint16_t *buffer, int x, int y, int width, int height,
                  uint16_t color, uint8_t opacity) {
   for (int row = y; row < y + height; ++row)
     for (int column = x; column < x + width; ++column)
       setMapPixel(buffer, column, row, color, opacity);
 }
 
-template <typename Pixel>
-void drawMapText(Pixel *buffer, int x, int y, const char *text,
+void drawMapText(uint16_t *buffer, int x, int y, const char *text,
                  uint16_t color, uint8_t opacity) {
   for (size_t index = 0; text[index] != '\0'; ++index) {
     const char character = static_cast<char>(
@@ -884,9 +853,9 @@ void drawMapText(Pixel *buffer, int x, int y, const char *text,
 
 void projectRadarPoint(float latitude, float longitude, int cropX1, int cropX2,
                        int cropY1, int cropY2, int &x, int &y) {
-  if (slovakSource()) {
-    x = slovakView.mapX(longitude);
-    y = slovakView.mapY(latitude);
+  if (nrdSource()) {
+    x = nrdView.mapX(longitude);
+    y = nrdView.mapY(latitude);
     return;
   }
   x = static_cast<int64_t>(longitudeToX(longitude) - cropX1) *
@@ -896,19 +865,15 @@ void projectRadarPoint(float latitude, float longitude, int cropX1, int cropX2,
 }
 
 struct MapLabelBox {
-  int x;
-  int y;
-  int width;
-  int height;
+  int16_t x, y, width, height;
 };
 
 // Test the data extent, not the country border or the larger Czech PNG.
 bool insideRadarGrid(float latitude, float longitude) {
-  if (slovakSource()) {
-    return latitude >= static_cast<float>(slovakRadarRender::SOUTH) &&
-           latitude <= static_cast<float>(slovakRadarRender::NORTH) &&
-           longitude >= static_cast<float>(slovakRadarRender::WEST) &&
-           longitude <= static_cast<float>(slovakRadarRender::EAST);
+  if (nrdSource()) {
+    const auto &grid = workerGrid();
+    return latitude >= static_cast<float>(grid.south) && latitude <= static_cast<float>(grid.north) &&
+           longitude >= static_cast<float>(grid.west) && longitude <= static_cast<float>(grid.east);
   }
   return latitude >= LAT_BOTTOM && latitude <= LAT_DATA_TOP &&
          longitude >= LON_LEFT && longitude <= LON_DATA_RIGHT;
@@ -919,19 +884,29 @@ bool mapBoxesOverlap(const MapLabelBox &left, const MapLabelBox &right) {
          left.y < right.y + right.height && left.y + left.height > right.y;
 }
 
-template <typename Pixel>
-void drawMapOverlay(Pixel *buffer, float markerLatitude,
+MapLabelBox legendBounds(uint8_t position) {
+  if (position == CLOCK_LEGEND_LEFT) return {40, 118, 51, 244};
+  if (position == CLOCK_LEGEND_RIGHT) return {389, 118, 51, 244};
+  if (position == CLOCK_LEGEND_BOTTOM) return {115, 401, 250, 36};
+  return {};
+}
+
+void drawMapOverlay(uint16_t *buffer, float markerLatitude,
                     float markerLongitude, uint16_t radiusKm, int cropX1,
-                    int cropX2, int cropY1, int cropY2, uint8_t opacity) {
+                    int cropX2, int cropY1, int cropY2, uint8_t opacity,
+                    uint8_t legend = CLOCK_LEGEND_HIDDEN) {
   if (opacity == 0) return;
+  const MapLabelBox scale = legendBounds(legend);
   constexpr uint16_t borderColor = 0xbdf7;
   constexpr uint16_t cityColor = 0x07ff;
-  const CzechMapPoint *border = slovakSource() ? SLOVAK_MAP_BORDER : CZECH_MAP_BORDER;
-  const size_t borderCount = slovakSource() ? sizeof(SLOVAK_MAP_BORDER) / sizeof(SLOVAK_MAP_BORDER[0])
-      : sizeof(CZECH_MAP_BORDER) / sizeof(CZECH_MAP_BORDER[0]);
-  const CzechMapCity *cities = slovakSource() ? SLOVAK_MAP_CITIES : CZECH_MAP_CITIES;
-  const size_t cityCount = slovakSource() ? sizeof(SLOVAK_MAP_CITIES) / sizeof(SLOVAK_MAP_CITIES[0])
-      : sizeof(CZECH_MAP_CITIES) / sizeof(CZECH_MAP_CITIES[0]);
+  const CzechMapPoint *border = polishSource() ? POLISH_MAP_BORDER :
+      workerSource == CLOCK_RADAR_SOURCE_SHMU ? SLOVAK_MAP_BORDER : CZECH_MAP_BORDER;
+  const size_t borderCount = (polishSource() ? sizeof(POLISH_MAP_BORDER) :
+      workerSource == CLOCK_RADAR_SOURCE_SHMU ? sizeof(SLOVAK_MAP_BORDER) : sizeof(CZECH_MAP_BORDER)) / sizeof(*border);
+  const CzechMapCity *cities = polishSource() ? POLISH_MAP_CITIES :
+      workerSource == CLOCK_RADAR_SOURCE_SHMU ? SLOVAK_MAP_CITIES : CZECH_MAP_CITIES;
+  const size_t cityCount = (polishSource() ? sizeof(POLISH_MAP_CITIES) :
+      workerSource == CLOCK_RADAR_SOURCE_SHMU ? sizeof(SLOVAK_MAP_CITIES) : sizeof(CZECH_MAP_CITIES)) / sizeof(*cities);
   int previousX = 0;
   int previousY = 0;
   for (size_t index = 0;
@@ -953,11 +928,24 @@ void drawMapOverlay(Pixel *buffer, float markerLatitude,
     previousY = y;
   }
 
-  MapLabelBox occupied[sizeof(CZECH_MAP_CITIES) / sizeof(CZECH_MAP_CITIES[0]) +
-                       sizeof(SLOVAK_MAP_CITIES) / sizeof(SLOVAK_MAP_CITIES[0])] = {};
+  // Never project an out-of-grid marker or mark the fallback center as home.
+  const bool showMarker = insideRadarGrid(markerLatitude, markerLongitude);
+  int markerX = 0, markerY = 0;
+  if (showMarker)
+    projectRadarPoint(markerLatitude, markerLongitude, cropX1, cropX2, cropY1,
+                      cropY2, markerX, markerY);
+
+  // At most one label per city. Use compact coordinates to limit task stack usage.
+  constexpr size_t maxCities = sizeof(POLISH_MAP_CITIES) / sizeof(CzechMapCity);
+  static_assert(sizeof(SLOVAK_MAP_CITIES) <= sizeof(POLISH_MAP_CITIES) &&
+                sizeof(CZECH_MAP_CITIES) <= sizeof(POLISH_MAP_CITIES), "Increase label capacity");
+  MapLabelBox occupied[maxCities];
   size_t occupiedCount = 0;
   const bool showFullNames = radiusKm > 0 && radiusKm <= 50;
-  for (uint8_t tier = 1; tier <= 2; ++tier) {
+  // Show regional capitals and landmarks on the Polish overview. At closer
+  // ranges the third tier can use the space between these labels.
+  const uint8_t lastTier = polishSource() && radiusKm > 0 ? 3 : 2;
+  for (uint8_t tier = 1; tier <= lastTier; ++tier) {
     for (size_t cityIndex = 0; cityIndex < cityCount; ++cityIndex) {
       const CzechMapCity &city = cities[cityIndex];
       if (city.tier != tier) continue;
@@ -968,21 +956,31 @@ void drawMapOverlay(Pixel *buffer, float markerLatitude,
       const int deltaX = x - CHMI_RADAR_WIDTH / 2;
       const int deltaY = y - CHMI_RADAR_HEIGHT / 2;
       if (deltaX * deltaX + deltaY * deltaY > 225 * 225) continue;
+      if (scale.width && mapBoxesOverlap({int16_t(x-2), int16_t(y-2), 5, 5}, scale)) continue;
 
       const char *label = showFullNames ? city.name : city.label;
       const int textWidth = strlen(label) * 6 - 1;
-      MapLabelBox box = {x + 6, y - 5, textWidth + 4, 11};
-      if (box.x + box.width >= CHMI_RADAR_WIDTH)
-        box.x = x - 6 - box.width;
-      if (box.x < 0 || box.y < 54 || box.y + box.height >= CHMI_RADAR_HEIGHT)
-        continue;
-      bool overlaps = false;
-      for (size_t index = 0; index < occupiedCount; ++index)
-        if (mapBoxesOverlap(box, occupied[index])) {
-          overlaps = true;
-          break;
-        }
-      if (overlaps) continue;
+      const int gap = showMarker && abs(x - markerX) < 4 && abs(y - markerY) < 4 ? 14 : 6;
+      MapLabelBox box = {int16_t(x + gap), int16_t(y - 5), int16_t(textWidth + 4), 11};
+      // All four corners must fit inside the round panel. Try the other
+      // side of the dot if the first position is clipped or already in use.
+      bool fits = false;
+      for (int side = 0; side < 2 && !fits; ++side) {
+        if (side) box.x = x - gap - box.width;
+        const int dx = abs(box.x + box.width / 2 - CHMI_RADAR_WIDTH / 2) + (box.width + 1) / 2;
+        const int dy = abs(deltaY) + 6;
+        if (box.y < 54 || dx * dx + dy * dy > 236 * 236) continue;
+        if (scale.width && mapBoxesOverlap(box, scale)) continue;
+        if (showMarker && box.x <= markerX + 9 && box.x + box.width > markerX - 9 &&
+            box.y <= markerY + 9 && box.y + box.height > markerY - 9) continue;
+        fits = true;
+        for (size_t index = 0; index < occupiedCount; ++index)
+          if (mapBoxesOverlap(box, occupied[index])) {
+            fits = false;
+            break;
+          }
+      }
+      if (!fits) continue;
 
       for (int offsetY = -2; offsetY <= 2; ++offsetY)
         for (int offsetX = -2; offsetX <= 2; ++offsetX)
@@ -995,13 +993,7 @@ void drawMapOverlay(Pixel *buffer, float markerLatitude,
     }
   }
 
-  // A manually selected map may be thousands of kilometres from the device.
-  // Never project an out-of-grid marker or mark the fallback center as home.
-  if (!insideRadarGrid(markerLatitude, markerLongitude)) return;
-  int markerX = 0;
-  int markerY = 0;
-  projectRadarPoint(markerLatitude, markerLongitude, cropX1, cropX2, cropY1,
-                    cropY2, markerX, markerY);
+  if (!showMarker) return;
   constexpr uint16_t white = 0xffff;
   const int markerDeltaX = markerX - CHMI_RADAR_WIDTH / 2;
   const int markerDeltaY = markerY - CHMI_RADAR_HEIGHT / 2;
@@ -1013,8 +1005,7 @@ void drawMapOverlay(Pixel *buffer, float markerLatitude,
   }
 }
 
-template <typename Pixel>
-void drawDisplayRing(Pixel *buffer) {
+void drawDisplayRing(uint16_t *buffer) {
   const int centerX = CHMI_RADAR_WIDTH / 2;
   const int centerY = CHMI_RADAR_HEIGHT / 2;
   constexpr uint16_t gray = 0x4208;
@@ -1031,12 +1022,12 @@ void radarProjectionBounds(float latitude, float longitude, uint16_t radiusKm,
                            int &cropX1, int &cropX2, int &cropY1,
                            int &cropY2) {
   const uint16_t projectionRadiusKm =
-      radiusKm == 0 ? WHOLE_COUNTRY_RADIUS_KM : radiusKm;
+      radiusKm ? radiusKm : (nrdSource() ? workerGrid().overviewKm : WHOLE_COUNTRY_RADIUS_KM);
   if (radiusKm == 0 || !insideRadarGrid(latitude, longitude)) {
-    latitude = slovakSource() ? 48.70f : WHOLE_COUNTRY_LATITUDE;
-    longitude = slovakSource() ? 19.65f : WHOLE_COUNTRY_LONGITUDE;
+    latitude = nrdSource() ? workerGrid().centerLatitude : WHOLE_COUNTRY_LATITUDE;
+    longitude = nrdSource() ? workerGrid().centerLongitude : WHOLE_COUNTRY_LONGITUDE;
   }
-  if (slovakSource()) slovakView.set(latitude, longitude, projectionRadiusKm);
+  if (nrdSource()) nrdView.set(latitude, longitude, projectionRadiusKm, workerGrid());
   const float latitudeSpan = projectionRadiusKm / 111.32f;
   const float longitudeSpan =
       projectionRadiusKm /
@@ -1050,8 +1041,8 @@ void radarProjectionBounds(float latitude, float longitude, uint16_t radiusKm,
 bool showBaseMap(float latitude, float longitude, uint16_t radiusKm,
                  uint8_t mapOpacityValue, uint32_t revision) {
   if (!ensureBuffers()) return false;
-  imageWidth = slovakSource() ? 800 : RADAR_SOURCE_WIDTH;
-  imageHeight = slovakSource() ? 550 : RADAR_SOURCE_HEIGHT;
+  imageWidth = nrdSource() ? workerGrid().width : RADAR_SOURCE_WIDTH;
+  imageHeight = nrdSource() ? workerGrid().height : RADAR_SOURCE_HEIGHT;
   int cropX1 = 0;
   int cropX2 = 0;
   int cropY1 = 0;
@@ -1089,7 +1080,7 @@ void hatchOutsideRadarGrid(uint8_t *target, int right, int top) {
   if (!workerHatching) return;
   if (sourceX[0] >= 0 && sourceX[CHMI_RADAR_WIDTH - 1] <= right &&
       sourceY[0] >= top && sourceY[CHMI_RADAR_HEIGHT - 1] < imageHeight) return;
-  const uint8_t gray = encodePreparedColor(0x4208);
+  const uint8_t gray = nrdSource() ? 255 : encodePreparedColor(0x4208);
   for (int y = 0; y < CHMI_RADAR_HEIGHT; ++y) {
     const bool outsideRow = sourceY[y] < top || sourceY[y] >= imageHeight;
     const int dy = y - CHMI_RADAR_HEIGHT / 2;
@@ -1102,53 +1093,53 @@ void hatchOutsideRadarGrid(uint8_t *target, int right, int top) {
   }
 }
 
-bool decodeSlovakRadar(const uint8_t *data, size_t size, float latitude,
-                       float longitude, uint16_t radiusKm, uint8_t opacity,
-                       uint8_t *target) {
-  nrd2::Frame packed;
-  if (!target || !packed.open(data, size)) return false;
-  imageWidth = 800;
-  imageHeight = 550;
+bool decodeNrdRadar(const uint8_t *data, size_t size, float latitude,
+                       float longitude, uint16_t radiusKm, uint8_t *target) {
+  nrd3::Frame packed;
+  if (!target || !packed.open(data, size, workerGrid())) return false;
+  imageWidth = workerGrid().width;
+  imageHeight = workerGrid().height;
   int x1, x2, y1, y2;
   radarProjectionBounds(latitude, longitude, radiusKm, x1, x2, y1, y2);
-  memset(target, 0, RADAR_PIXEL_COUNT);
-  uint8_t sourceRow[800];
+  memset(target, 0, preparedBytes);
+  uint8_t *faded = target + RADAR_PIXEL_COUNT;
+  uint8_t sourceRow[nrd3::MAX_WIDTH];
   int previousY = -1;
-  for (int x = 0; x < CHMI_RADAR_WIDTH; ++x) sourceX[x] = slovakView.sourceX(x);
+  for (int x = 0; x < CHMI_RADAR_WIDTH; ++x) sourceX[x] = nrdView.sourceX(x);
   for (int y = 0; y < CHMI_RADAR_HEIGHT; ++y) {
-    const int sy = slovakView.sourceY(y);
+    const int sy = nrdView.sourceY(y);
     sourceY[y] = sy;
-    if (sy < 0 || sy >= 550) continue;
+    if (sy < 0 || sy >= imageHeight) continue;
     if (sy != previousY) {
       if (!packed.row(sy, sourceRow)) return false;
       previousY = sy;
     }
+    const uint8_t *mask = packed.mask(sy);
     for (int x = 0; x < CHMI_RADAR_WIDTH; ++x) {
       const long dx = x - CHMI_RADAR_WIDTH / 2, dy = y - CHMI_RADAR_HEIGHT / 2;
-      if (dx * dx + dy * dy > 238L * 238L || sourceX[x] < 0 || sourceX[x] >= 800) continue;
+      if (dx * dx + dy * dy > 238L * 238L || sourceX[x] < 0 || sourceX[x] >= imageWidth) continue;
       const uint8_t value = sourceRow[sourceX[x]];
-      target[y * CHMI_RADAR_WIDTH + x] = value == 255
-          ? (workerHatching && (x + y) % 12 < 2 ? slovakRadarRender::encode(0x4208) : 0)
-          : value;
+      const size_t pixel = y * CHMI_RADAR_WIDTH + x;
+      target[pixel] = value == 255 && (!workerHatching || (x+y)%12 >= 2) ? 0 : value;
+      if (mask && (mask[sourceX[x] >> 3] & (1u << (sourceX[x] & 7))))
+        faded[pixel >> 3] |= 1u << (pixel & 7);
     }
     if ((y & 31) == 0) { advanceAnimation(millis()); delay(1); }
   }
   portENTER_CRITICAL(&stateMux);
   lastDecodeResult = PNG_SUCCESS;
-  lastDecodedLineCount = 550;
+  lastDecodedLineCount = imageHeight;
   acceptedCompleteDecodeError = false;
   portEXIT_CRITICAL(&stateMux);
   if (radiusKm) hatchOutsideRadarGrid(target, imageWidth - 1, 0);
-  drawMapOverlay(target, latitude, longitude, radiusKm, x1, x2, y1, y2, opacity);
-  drawDisplayRing(target);
+  // Map colors and legends are composited after applying the selected scale.
   return true;
 }
 
 bool decodeRadar(const uint8_t *pngData, size_t pngSize, float latitude,
-                 float longitude, uint16_t radiusKm, uint8_t mapOpacityValue,
-                 uint8_t *target) {
-  if (slovakSource()) return decodeSlovakRadar(pngData, pngSize, latitude,
-      longitude, radiusKm, mapOpacityValue, target);
+                 float longitude, uint16_t radiusKm, uint8_t *target) {
+  if (nrdSource()) return decodeNrdRadar(pngData, pngSize, latitude,
+      longitude, radiusKm, target);
   if (pngData == nullptr || !ensurePngDecoder() ||
       pngDecoder->openRAM(const_cast<uint8_t *>(pngData),
                           static_cast<int>(pngSize), drawDecodedLine) !=
@@ -1156,8 +1147,7 @@ bool decodeRadar(const uint8_t *pngData, size_t pngSize, float latitude,
     return false;
   imageWidth = pngDecoder->getWidth();
   imageHeight = pngDecoder->getHeight();
-  if (imageWidth <= 0 || imageHeight <= 0 || imageWidth > 2048 ||
-      (slovakSource() && (imageWidth != 800 || imageHeight != 550))) {
+  if (imageWidth <= 0 || imageHeight <= 0 || imageWidth > 2048 || imageHeight > 2048) {
     pngDecoder->close();
     return false;
   }
@@ -1172,8 +1162,6 @@ bool decodeRadar(const uint8_t *pngData, size_t pngSize, float latitude,
     return false;
   }
 
-  const float markerLatitude = latitude;
-  const float markerLongitude = longitude;
   int cropX1 = 0;
   int cropX2 = 0;
   int cropY1 = 0;
@@ -1181,15 +1169,15 @@ bool decodeRadar(const uint8_t *pngData, size_t pngSize, float latitude,
   radarProjectionBounds(latitude, longitude, radiusKm, cropX1, cropX2, cropY1,
                         cropY2);
   for (int x = 0; x < CHMI_RADAR_WIDTH; ++x) {
-    sourceX[x] = slovakSource() ? slovakView.sourceX(x) : cropX1 + static_cast<int64_t>(x) * (cropX2 - cropX1 + 1) /
+    sourceX[x] = cropX1 + static_cast<int64_t>(x) * (cropX2 - cropX1 + 1) /
                               CHMI_RADAR_WIDTH;
   }
   for (int y = 0; y < CHMI_RADAR_HEIGHT; ++y) {
-    sourceY[y] = slovakSource() ? slovakView.sourceY(y) : cropY1 + static_cast<int64_t>(y) * (cropY2 - cropY1 + 1) /
+    sourceY[y] = cropY1 + static_cast<int64_t>(y) * (cropY2 - cropY1 + 1) /
                               CHMI_RADAR_HEIGHT;
   }
-  dataX1 = slovakSource() ? imageWidth - 1 : longitudeToX(LON_DATA_RIGHT);
-  dataY0 = slovakSource() ? 0 : latitudeToY(LAT_DATA_TOP);
+  dataX1 = longitudeToX(LON_DATA_RIGHT);
+  dataY0 = latitudeToY(LAT_DATA_TOP);
   memset(target, 0, RADAR_PIXEL_COUNT);
   if (radiusKm) hatchOutsideRadarGrid(target, dataX1, dataY0);
   decodedLineCount = 0;
@@ -1210,18 +1198,17 @@ bool decodeRadar(const uint8_t *pngData, size_t pngSize, float latitude,
   // přesně celý neprokládaný obraz; částečný nebo neuspořádaný výstup dál
   // odmítáme.
   if (result != PNG_SUCCESS && !completeImage) return false;
-  drawMapOverlay(target, markerLatitude, markerLongitude, radiusKm, cropX1,
-                 cropX2, cropY1, cropY2, mapOpacityValue);
-  drawDisplayRing(target);
   return true;
 }
 
 void frameTimeFromName(const char *fileName, char *output) {
-  if (slovakSource()) {
-    // Timestamp stays available even when a cached PNG is reprojected after manifest rotation.
+  if (nrdSource()) {
+    // A cached frame can outlive its manifest. The filename is identical
+    // across the SK, PL CMAX and PL SRI directories.
+    const char *base = strrchr(fileName, '/');
     struct tm utc = {};
     int year, month, day, hour, minute, second;
-    if (sscanf(fileName, "/v2/sk/frames/%4d%2d%2d%2d%2d%2d-", &year, &month, &day, &hour, &minute, &second) != 6) {
+    if (!base || sscanf(base + 1, "%4d%2d%2d%2d%2d%2d-", &year, &month, &day, &hour, &minute, &second) != 6) {
       output[0] = '\0'; return;
     }
     const time_t epoch = static_cast<time_t>(daysFromCivil(year, month, day)) * 86400L + hour * 3600 + minute * 60 + second;
@@ -1266,7 +1253,9 @@ bool currentRequest(float &latitude, float &longitude, uint16_t &radiusKm,
   const bool requested = active;
   // Keep the same setting throughout a batch, including incremental frames.
   workerHatching = requestedHatching;
-  if (requested && workerSource != requestedSource) {
+  const bool direct = !foreignRadar(requestedSource) && czechBackend.fallback;
+  if (requested && (workerSource != requestedSource || workerDirectPng != direct)) {
+    workerDirectPng = direct;
     // Only the worker invalidates cache metadata, after its previous request
     // has finished. Identical timestamps in the two products are not reusable.
     workerSource = requestedSource;
@@ -1368,7 +1357,7 @@ bool ensurePendingFrame(size_t slot) {
   if (slot >= MAX_PENDING_REFRESH_FRAMES) return false;
   if (pendingPreparedFrames[slot] == nullptr) {
     pendingPreparedFrames[slot] = static_cast<uint8_t *>(allocateRadarMemory(
-        RADAR_PIXEL_COUNT, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        preparedBytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   }
   return pendingPreparedFrames[slot] != nullptr;
 }
@@ -1394,8 +1383,7 @@ bool cachePendingPng(size_t slot, size_t size) {
 
 bool prepareFrame(size_t index, const uint8_t *pngData, size_t pngSize,
                   const char *fileName, float latitude, float longitude,
-                  uint16_t radiusKm, uint8_t mapOpacityValue,
-                  uint32_t revision) {
+                  uint16_t radiusKm, uint32_t revision) {
   if (!requestMatches(revision) || !ensurePreparedFrame(index)) return false;
   // Dekódujeme přímo do cache. Rozpracovaný snímek nesmí přehrávač použít,
   // ani když dekódování selže nebo se během něj změní požadovaná revize.
@@ -1403,7 +1391,7 @@ bool prepareFrame(size_t index, const uint8_t *pngData, size_t pngSize,
   preparedFrameReady[index] = false;
   portEXIT_CRITICAL(&stateMux);
   if (!decodeRadar(pngData, pngSize, latitude, longitude, radiusKm,
-                   mapOpacityValue, preparedFrames[index]) ||
+                   preparedFrames[index]) ||
       !requestMatches(revision)) {
     return false;
   }
@@ -1498,7 +1486,7 @@ void releaseUnusedFrames(size_t usedCount) {
 
 bool rebuildAnimationFromCache(float latitude, float longitude,
                                uint16_t radiusKm, uint8_t wantedFrameCount,
-                               uint8_t mapOpacityValue, uint32_t revision) {
+                               uint32_t revision) {
   if (!ensureBuffers()) {
     setStatus(false, "Nedostatek pameti pro radar");
     return false;
@@ -1511,7 +1499,7 @@ bool rebuildAnimationFromCache(float latitude, float longitude,
   for (size_t index = 0; index < availableCount; ++index) {
     if (!prepareFrame(index, cachedPngFrames[index], cachedPngSizes[index],
                       cachedPngNames[index], latitude, longitude, radiusKm,
-                      mapOpacityValue, revision) ||
+                      revision) ||
         !showProgressivelyPreparedFrame(index, radiusKm, revision)) {
       setStatus(false, "Snimek radaru se nepodarilo pripravit");
       portENTER_CRITICAL(&stateMux);
@@ -1612,8 +1600,7 @@ void reconcileFrameCache(const char names[][FILE_NAME_CAPACITY], size_t count) {
 }
 
 bool loadAnimation(float latitude, float longitude, uint16_t radiusKm,
-                   uint8_t wantedFrameCount, uint8_t mapOpacityValue,
-                   uint32_t revision,
+                   uint8_t wantedFrameCount, uint32_t revision,
                    const char (*knownNames)[FILE_NAME_CAPACITY] = nullptr,
                    size_t knownCount = 0) {
   if (WiFi.status() != WL_CONNECTED) {
@@ -1670,7 +1657,7 @@ bool loadAnimation(float latitude, float longitude, uint16_t radiusKm,
         strcmp(cachedPngNames[index], fileName) == 0) {
       if (!prepareFrame(index, cachedPngFrames[index], cachedPngSizes[index],
                         cachedPngNames[index], latitude, longitude, radiusKm,
-                        mapOpacityValue, revision)) {
+                        revision)) {
         setStatus(false, "Snimek radaru se nepodarilo pripravit");
         return false;
       }
@@ -1683,7 +1670,7 @@ bool loadAnimation(float latitude, float longitude, uint16_t radiusKm,
       return false;
     }
     if (!prepareFrame(index, pngBuffer, pngSize, fileName, latitude,
-                      longitude, radiusKm, mapOpacityValue, revision)) {
+                      longitude, radiusKm, revision)) {
       setStatus(false, "Snimek radaru se nepodarilo pripravit");
       return false;
     }
@@ -1787,8 +1774,7 @@ void commitPendingRefresh() {
 }
 
 bool refreshLatestFrame(float latitude, float longitude, uint16_t radiusKm,
-                        uint8_t wantedFrameCount, uint8_t mapOpacityValue,
-                        uint32_t revision) {
+                        uint8_t wantedFrameCount, uint32_t revision) {
   if (WiFi.status() != WL_CONNECTED || !ensureBuffers()) return false;
   setStatus(true, "Obnovuji radar...");
   char latestNames[MAX_ANIMATION_FRAME_COUNT][FILE_NAME_CAPACITY] = {};
@@ -1803,7 +1789,7 @@ bool refreshLatestFrame(float latitude, float longitude, uint16_t radiusKm,
   if (selectedCount != animationFrameCount || selectedCount != cachedPngCount ||
       selectedCount == 0) {
     return loadAnimation(latitude, longitude, radiusKm, wantedFrameCount,
-                         mapOpacityValue, revision, latestNames, latestCount);
+                         revision, latestNames, latestCount);
   }
   bool unchanged = true;
   for (size_t index = 0; index < selectedCount; ++index) {
@@ -1836,14 +1822,14 @@ bool refreshLatestFrame(float latitude, float longitude, uint16_t radiusKm,
   }
   if (shift == 0) {
     return loadAnimation(latitude, longitude, radiusKm, wantedFrameCount,
-                         mapOpacityValue, revision, latestNames, latestCount);
+                         revision, latestNames, latestCount);
   }
 
   pendingRefreshCount = 0;
   for (size_t slot = 0; slot < shift; ++slot) {
     if (!ensurePendingFrame(slot)) {
       return loadAnimation(latitude, longitude, radiusKm, wantedFrameCount,
-                           mapOpacityValue, revision, latestNames, latestCount);
+                           revision, latestNames, latestCount);
     }
   }
   const size_t firstNew = selectedCount - shift;
@@ -1857,7 +1843,7 @@ bool refreshLatestFrame(float latitude, float longitude, uint16_t radiusKm,
     size_t pngSize = 0;
     if (!downloadPngWithRetry(fileName, pngSize, revision) ||
         !decodeRadar(pngBuffer, pngSize, latitude, longitude, radiusKm,
-                     mapOpacityValue, pendingPreparedFrames[slot]) ||
+                     pendingPreparedFrames[slot]) ||
         !requestMatches(revision)) {
       setStatus(false, "Nove snimky radaru se nepodarilo pripravit");
       pendingRefreshCount = 0;
@@ -1898,6 +1884,56 @@ int firstPreparedFrame() {
   return -1;
 }
 
+// Both orientations fit inside the 480 px circle without moving the map.
+void drawLegendText(uint16_t *target, int x, int y, const char *text) {
+  static const uint8_t digits[][5] = {
+    {62,81,73,69,62},{0,66,127,64,0},{66,97,81,73,70},{33,65,69,75,49},
+    {24,20,18,127,16},{39,69,69,69,57},{60,74,73,73,48},{1,113,9,5,3},
+    {54,73,73,73,54},{6,73,73,41,30},{0,96,96,0,0},{32,16,8,4,2},
+    {56,68,68,72,127},{124,4,24,4,120},{127,8,4,4,120}
+  };
+  for (; *text; ++text, x += 9) {
+    const char c = *text;
+    const auto *glyph = c >= '0' && c <= '9' ? digits[c-'0'] :
+        c == '.' ? digits[10] : c == '/' ? digits[11] : c == 'd' ? digits[12] :
+        c == 'm' ? digits[13] : c == 'h' ? digits[14] : mapGlyph(c);
+    if (!glyph) continue;
+    for (int u = 0; u < 7; ++u)
+      for (int v = 0; v < 11; ++v)
+        if (glyph[u*5/7] & (1u << (v*7/11)))
+          setMapPixel(target, x+u, y+v, 0xffff, 100);
+  }
+}
+
+void drawRadarLegend(uint16_t *target, uint8_t position, uint8_t palette, bool sri, bool png) {
+  const MapLabelBox bounds = legendBounds(position);
+  if (!bounds.width) return;
+  const bool vertical = position != CLOCK_LEGEND_BOTTOM;
+  const bool right = position == CLOCK_LEGEND_RIGHT;
+  fillMapRect(target, bounds.x, bounds.y, bounds.width, bounds.height, 0, 84);
+  // SRI: logarithmic axis 0.1 to 100 mm/h. Reflectivity: 0 to 70 dBZ.
+  constexpr int length = 196;
+  for (int i = 0; i <= length; ++i) {
+    const unsigned code = sri ? 81 + (120*i + length/2)/length : 1 + 140*i/length;
+    auto color = radarPalette::color(palette, sri, code);
+    if (png) color = rgb332ToRgb565(rgb565ToRgb332(color));
+    if (vertical) fillMapRect(target, right ? 425 : 46, 347-i, 9, 1, color, 100);
+    else fillMapRect(target, 129+i, 407, 1, 9, color, 100);
+  }
+  static const char *const dbz[] = {"0","10","20","30","40","50","60","70"};
+  static const char *const rate[] = {"0.1","1","10","100"};
+  const int intervals = sri ? 3 : 7;
+  for (int n = 0; n <= intervals; ++n) {
+    const char *label = sri ? rate[n] : dbz[n];
+    const int offset = length*n/intervals;
+    if (vertical) drawLegendText(target, right ? 423 - 9 * int(strlen(label)) : 59, 342-offset, label);
+    else drawLegendText(target, 130+offset-4*strlen(label), 420, label);
+  }
+  const char *unit = sri ? "mm/h" : "dBZ";
+  if (vertical) drawLegendText(target, bounds.x + (sri ? 9 : 13), 126, unit);
+  else drawLegendText(target, sri ? 327 : 332, 406, unit);
+}
+
 bool showPreparedFrame(size_t index, unsigned long now) {
   portENTER_CRITICAL(&stateMux);
   const bool valid = active && index < animationFrameCount &&
@@ -1905,15 +1941,38 @@ bool showPreparedFrame(size_t index, unsigned long now) {
                      preparedFrames[index] != nullptr &&
                      preparedFrameRevisions[index] == requestRevision;
   const bool nightVisual = redNightMode;
+  const uint8_t palette = radarPalette::resolve(requestedPalette, workerSource, workerDirectPng);
+  const uint8_t legend = requestedLegend;
+  const float lat = centerLatitude, lon = centerLongitude;
+  const uint16_t radius = centerRadiusKm;
+  const uint8_t opacity = mapOpacity;
   portEXIT_CRITICAL(&stateMux);
   if (!valid) return false;
   const uint8_t targetBuffer = 1 - activeDisplayBuffer;
   uint16_t *target = displayBuffers[targetBuffer];
   const uint8_t *source = preparedFrames[index];
-  for (size_t pixel = 0; pixel < RADAR_PIXEL_COUNT; ++pixel)
-    target[pixel] = nightVisual
-        ? nightRadarColor(slovakSource() ? rgb565ToRgb332(decodePreparedColor(source[pixel])) : source[pixel])
-        : decodePreparedColor(source[pixel]);
+  // Keep the 8-bit measurement cache intact. A palette switch only redraws the framebuffer.
+  uint16_t colors[256];
+  for (unsigned i = 0; i < 256; ++i) {
+    colors[i] = nrdSource() ? radarPalette::color(palette, polishSri(), i) : decodePreparedColor(i);
+  }
+  if (nrdSource()) colors[255] = 0x4208;
+  const bool masked = nrdSource() && workerGrid().encoding == nrd3::MASKED;
+  const uint8_t *faded = source + RADAR_PIXEL_COUNT;
+  for (size_t pixel = 0; pixel < RADAR_PIXEL_COUNT; ++pixel) {
+    uint16_t color = colors[source[pixel]];
+    if (masked && color && (faded[pixel >> 3] & (1u << (pixel & 7))))
+      color = palette == CLOCK_PALETTE_CHMI ? radarPalette::chmiMasked(source[pixel])
+                                            : blendRgb565(color, 0xffff, 50);
+    target[pixel] = color;
+  }
+  // Place labels around the current legend, even in direct PNG mode.
+  int x1, x2, y1, y2;
+  radarProjectionBounds(lat, lon, radius, x1, x2, y1, y2);
+  drawMapOverlay(target, lat, lon, radius, x1, x2, y1, y2, opacity, legend);
+  drawDisplayRing(target);
+  drawRadarLegend(target, legend, palette, polishSri(), workerDirectPng);
+  if (nightVisual) applyNightRadarPalette(target);
   portENTER_CRITICAL(&stateMux);
   if (!active || index >= animationFrameCount || !preparedFrameReady[index] ||
       preparedFrameRevisions[index] != requestRevision) {
@@ -2001,7 +2060,7 @@ void radarTask(void *) {
     bool reloadNow = false;
     bool showBase = false;
     bool restartAnimation = false;
-    bool redrawNightVisual = false;
+    bool redrawVisual = false;
     int frameToRedraw = -1;
     portENTER_CRITICAL(&stateMux);
     // Při přípravě na pozadí zůstává displayedFrame == -1, dokud se radar
@@ -2012,29 +2071,26 @@ void radarTask(void *) {
     reloadNow = reloadRequested;
     showBase = showBaseMapRequested;
     restartAnimation = restartAnimationRequested;
-    redrawNightVisual = nightVisualRedrawRequested;
+    // Consume this request under the lock. A palette, legend or night-mode
+    // change during drawing must remain queued for the next iteration.
+    redrawVisual = visualRedrawRequested;
+    visualRedrawRequested = false;
     frameToRedraw = displayedFrame;
     portEXIT_CRITICAL(&stateMux);
     if (showBase) {
       showBaseMap(latitude, longitude, radiusKm, mapOpacityValue, revision);
       portENTER_CRITICAL(&stateMux);
-      if (revision == requestRevision) {
-        showBaseMapRequested = false;
-        nightVisualRedrawRequested = false;
-      }
+      if (revision == requestRevision) showBaseMapRequested = false;
       portEXIT_CRITICAL(&stateMux);
       haveFrames = false;
     }
-    if (redrawNightVisual && !showBase) {
+    if (redrawVisual && !showBase) {
       bool redrawn = false;
       if (frameToRedraw >= 0)
         redrawn = showPreparedFrame(static_cast<size_t>(frameToRedraw), now);
       else if (frameToRedraw == -2)
         redrawn = showBaseMap(latitude, longitude, radiusKm, mapOpacityValue,
                               revision);
-      portENTER_CRITICAL(&stateMux);
-      if (revision == requestRevision) nightVisualRedrawRequested = false;
-      portEXIT_CRITICAL(&stateMux);
       if (redrawn) continue;
     }
     if (restartAnimation) {
@@ -2052,8 +2108,7 @@ void radarTask(void *) {
     }
     if (rebuildRequested) {
       const bool success = rebuildAnimationFromCache(
-          latitude, longitude, radiusKm, wantedFrameCount, mapOpacityValue,
-          revision);
+          latitude, longitude, radiusKm, wantedFrameCount, revision);
       const unsigned long scheduledNextAttemptAt =
           success ? millis() + millisecondsUntilNextRefreshSlot() : 0;
       portENTER_CRITICAL(&stateMux);
@@ -2080,20 +2135,24 @@ void radarTask(void *) {
       const bool success = batch.guard &&
           (fullPreparation
               ? loadAnimation(latitude, longitude, radiusKm, wantedFrameCount,
-                              mapOpacityValue, revision)
+                              revision)
               : refreshLatestFrame(latitude, longitude, radiusKm,
-                                   wantedFrameCount, mapOpacityValue, revision));
+                                   wantedFrameCount, revision));
       bool recovered = false;
-      if (!slovakSource() && batch.guard && requestMatches(revision)) {
-        if (!success && czechBatchUsesHelper) {
+      if (!foreignRadar(workerSource) && batch.guard && requestMatches(revision)) {
+        if (!success && nrdSource() && batch.requests) {
+          // Switch complete batches, never feed numeric files to the PNG decoder.
           failCzechBackend();
-          czechBatchUsesHelper = false;
         } else if (czechBackend.probeDue(millis())) {
           size_t count = 0;
-          // Keep the displayed animation and the source cache intact during the probe.
-          recovered = latestCzechNames(czechProbeNames, count, revision);
-          // Do not switch back to a helper whose latest frame trails the direct source.
-          if (recovered && latestIndexFile[0] && strcmp(czechProbeNames[count-1], latestIndexFile) < 0) recovered = false;
+          recovered = latestNrdNames(nullptr, count, revision, true);
+          if (recovered && !strncmp(latestIndexFile, FILE_PREFIX, strlen(FILE_PREFIX))) {
+            char stamp[16] = {};
+            struct tm utc = {};
+            gmtime_r(&nrdFrames[count-1].time, &utc);
+            strftime(stamp, sizeof(stamp), "%Y%m%d.%H%M", &utc);
+            recovered = strncmp(stamp, latestIndexFile + strlen(FILE_PREFIX), 13) >= 0;
+          }
           if (requestMatches(revision)) {
             if (recovered) recoverCzechBackend();
             else failCzechBackend();
@@ -2128,20 +2187,16 @@ void chmiRadarServiceMemoryReclaimCompleted() {
 void chmiRadarServiceBegin() {
   if (taskHandle != nullptr) return;
   struct Metadata {
-    slovakRadar::Frame frames[slovakRadar::MAX_FRAMES];
-    czechRadar::Frame czech[czechRadar::MAX_FRAMES];
-    char probe[czechRadar::MAX_FRAMES][FILE_NAME_CAPACITY];
+    nrdRadar::Frame frames[nrdRadar::MAX_FRAMES];
     char prepared[MAX_ANIMATION_FRAME_COUNT][FILE_NAME_CAPACITY];
     char cached[MAX_ANIMATION_FRAME_COUNT][FILE_NAME_CAPACITY];
     char pending[MAX_PENDING_REFRESH_FRAMES][FILE_NAME_CAPACITY];
   };
-  if (!slovakFrames) {
+  if (!nrdFrames) {
     void *storage = heap_caps_malloc(sizeof(Metadata), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!storage) { setStatus(false, "Nedostatek pameti pro radar"); return; }
     auto *metadata = new (storage) Metadata{};
-    slovakFrames = metadata->frames;
-    czechFrames = metadata->czech;
-    czechProbeNames = metadata->probe;
+    nrdFrames = metadata->frames;
     preparedFrameNames = metadata->prepared;
     cachedPngNames = metadata->cached;
     pendingFrameNames = metadata->pending;
@@ -2222,8 +2277,7 @@ void chmiRadarServiceSetActive(bool requestedVisible, bool backgroundRefresh,
   const float latitude = config.openMeteoLatitude;
   const float longitude = config.openMeteoLongitude;
   const uint16_t radiusKm = config.radarRadiusKm;
-  const uint8_t maxFrames = source == CLOCK_RADAR_SOURCE_SHMU
-      ? slovakRadar::MAX_FRAMES : MAX_ANIMATION_FRAME_COUNT;
+  const uint8_t maxFrames = foreignRadar(source) ? 10 : MAX_ANIMATION_FRAME_COUNT;
   const uint8_t frameCount = constrain(config.radarFrameCount, 1, maxFrames);
   const uint8_t mapOpacityValue = constrain(config.radarMapOpacity, 0, 100);
   const uint8_t pauseSecondsValue = constrain(config.radarPauseSeconds, 0, 30);
@@ -2231,13 +2285,19 @@ void chmiRadarServiceSetActive(bool requestedVisible, bool backgroundRefresh,
   portENTER_CRITICAL(&stateMux);
   const bool sourceChanged = requestedSource != source;
   requestedSource = source;
+  if (requestedPalette != config.radarPalette || requestedLegend != config.radarLegend ||
+      mapOpacity != mapOpacityValue) {
+    requestedPalette = config.radarPalette;
+    requestedLegend = config.radarLegend;
+    if (displayedFrame != -1) visualRedrawRequested = true;
+  }
   const bool wasEnabled = active;
   const bool wasVisible = visible;
   const bool requestedEnabled = requestedVisible || backgroundRefresh;
   const bool projectionChanged =
       fabsf(centerLatitude - latitude) > 0.00001f ||
       fabsf(centerLongitude - longitude) > 0.00001f ||
-      centerRadiusKm != radiusKm || mapOpacity != mapOpacityValue ||
+      centerRadiusKm != radiusKm ||
       requestedHatching != hatching;
   const bool frameCountChanged = requestedFrameCount != frameCount;
   // A setting can change while the radar page and background refresh are both
@@ -2335,8 +2395,8 @@ void chmiRadarServiceSetRedNightMode(bool enabled) {
     return;
   }
   redNightMode = enabled;
-  nightVisualRedrawRequested = visible && displayedFrame != -1;
-  const bool notify = nightVisualRedrawRequested;
+  if (visible && displayedFrame != -1) visualRedrawRequested = true;
+  const bool notify = visualRedrawRequested;
   portEXIT_CRITICAL(&stateMux);
   if (notify && taskHandle != nullptr) xTaskNotifyGive(taskHandle);
 }
@@ -2349,7 +2409,7 @@ void chmiRadarServiceSnapshot(ChmiRadarSnapshot &snapshot) {
   snapshot.completedAnimationCycles = completedAnimationCycles;
   snapshot.loading = loading;
   snapshot.ready = ready;
-  // The saved preference can be 15 while SHMU prepares at most 10 frames.
+  // The saved preference can be 15 while NRD3 prepares at most 10 frames.
   snapshot.readyForRotation = active && ready && !loading && !fullPreparationInProgress &&
                               animationFrameCount == requestedFrameCount;
   snapshot.fullPreparationInProgress = fullPreparationInProgress;
@@ -2369,7 +2429,7 @@ void chmiRadarServiceSnapshot(ChmiRadarSnapshot &snapshot) {
 void chmiRadarServiceDiagnostics(ChmiRadarDiagnostics &diagnostics) {
   const unsigned long now = millis();
   portENTER_CRITICAL(&stateMux);
-  diagnostics.directChmi = requestedSource != CLOCK_RADAR_SOURCE_SHMU && czechBackend.fallback;
+  diagnostics.directChmi = !foreignRadar(requestedSource) && czechBackend.fallback;
   const uint32_t elapsed = now - czechBackend.failedAt;
   diagnostics.helperRetryInMs = diagnostics.directChmi && elapsed < 3600000UL ? 3600000UL - elapsed : 0;
   diagnostics.active = visible;

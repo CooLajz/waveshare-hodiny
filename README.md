@@ -8,7 +8,7 @@ a [Waveshare ESP32-S3-Touch-LCD-2.8C](https://docs.waveshare.com/ESP32-S3-Touch-
 s rozlišením 480 × 480 px. Od verze 2.1.0 používají obě desky společný firmware,
 který model automaticky rozpozná; při instalaci jej nemusíte vybírat.
 Zobrazuje čas, datum, počasí, teploty, další
-měřené hodnoty a srážkový radar ČHMÚ/SHMÚ. Jako zdroj hodnot lze použít Open-Meteo
+měřené hodnoty a srážkový radar ČHMÚ/SHMÚ/IMGW. Jako zdroj hodnot lze použít Open-Meteo
 bez účtu, volitelně doplněné vlastními čidly TMEP.cz, nebo Home Assistant.
 Vzhled, zdroje dat, poloha, radar, jas, animace i aktualizace se nastavují
 z webového rozhraní bez úpravy zdrojového kódu.
@@ -67,9 +67,9 @@ pozicích 12, 3, 6 a 9 hodin.
   vodorovně mezi hodinami a radarem, s aktuálním počasím uprostřed;
   dostupná také při použití Home Assistantu; automatické střídání má samostatné
   délky pro hodiny, předpověď a radar (0 = vynechat, všechny 0 = bez přepínání),
-- automatický nebo ruční výběr meteoradaru ČHMÚ či SHMÚ a možnost radar vypnout,
+- automatický nebo ruční výběr meteoradaru ČHMÚ, SHMÚ či IMGW a možnost radar vypnout,
 - u ČHMÚ volbu MAX Z (výchozí) nebo MAX Z s maskou, která zesvětluje oblasti, kde srážky pravděpodobně nedopadají na zem,
-- srážkový radar ČHMÚ/SHMÚ s mapou ČR nebo Slovenska, městy a 1 až 15 snímky (SK nejvýše 10),
+- srážkový radar ČHMÚ/SHMÚ/IMGW s mapou Česka, Slovenska nebo Polska, městy a 1 až 15 snímky (SK a PL nejvýše 10),
 - rozsahy 25, 50, 100 a 200 km nebo celý stát ovládané svislým gestem swipe,
 - červenou noční paletu radaru se zachováním rozlišení intenzity srážek,
 - volitelné automatické střídání hodin, předpovědi a radaru se samostatnou dobou zobrazení,
@@ -259,7 +259,7 @@ Web umožňuje nastavit:
 - levou a pravou horní hodnotu včetně typu, názvu, jednotky, přesnosti, ikony
   a barevné škály,
 - styl animovaných ikon `Monochrome`, `Flat` nebo `Line`,
-- meteoradar ČHMÚ/SHMÚ s obrysem ČR nebo SK, městy a pohledy 25, 50, 100, 200 km nebo celý stát,
+- meteoradar ČHMÚ/SHMÚ/IMGW s obrysem Česka, Slovenska nebo Polska, městy a pohledy 25, 50, 100, 200 km nebo celý stát,
 - měřené hodnoty A a B, jednotky, přesnost a barevné škály,
 - barvu hodin, data a obou částí vteřinového efektu,
 - denní/noční jas, ruční nebo automatický režim a automatické střídání tří stránek,
@@ -352,7 +352,7 @@ Nahrávání probíhá v dialogu s procenty a upozorněním na dočasně černý
 
 Předpověď je samostatná obrazovka, nikoli čtvrtý ciferník. Vodorovným swipem
 listujete **Hodiny → Předpověď → Meteoradar → Hodiny**, opačným směrem zpět.
-Při vypnutém radaru nebo v automatickém režimu mimo Česko a Slovensko přepínáte mezi hodinami a předpovědí.
+Při vypnutém radaru nebo v automatickém režimu mimo Česko, Slovensko a Polsko přepínáte mezi hodinami a předpovědí.
 
 Po obvodu je následujících **12 celých hodin** s teplotou a denní/noční ikonou
 počasí. Barevný vějíř plynule znázorňuje očekávané teploty, radiální čára
@@ -390,17 +390,25 @@ při vypnutém displeji nebo aktivní notifikaci. Nedostupný či nepřipravený
 se dočasně přeskočí, aniž by zastavil střídání hodin a předpovědi. Radar svůj rozběhnutý animační cyklus před
 přechodem dokončí, takže jeho nastavená doba je minimum.
 
-### Meteoradar ČHMÚ a SHMÚ
+### Meteoradar ČHMÚ, SHMÚ a IMGW
 
 Ve webovém nastavení je vždy dostupná záložka **Meteoradar**. V nabídce
 **Výběr meteoradaru** zvolte režim a klikněte na **Uložit změny**.
 
 | Režim | Chování hodin |
 |---|---|
-| **Automaticky podle polohy** (výchozí) | V Česku se použije ČHMÚ, na Slovensku SHMÚ. V ostatních zemích se radar skryje a snímky se nestahují. |
+| **Automaticky podle polohy** (výchozí) | V Česku se použije ČHMÚ, na Slovensku SHMÚ a v Polsku IMGW. V ostatních zemích se radar skryje a snímky se nestahují. |
 | **ČHMÚ – Česko** | Česká mapa a MAX Z nebo MAX Z s maskou pro libovolnou polohu. |
 | **SHMÚ – Slovensko** | Slovenská mapa a ZMAX pro libovolnou polohu. |
+| **IMGW – Polsko** | Polská mapa s městy a snímky POLRAD CMAX nebo SRI pro libovolnou polohu. |
 | **Vypnuto** | Hodiny vynechají radar při ručním i automatickém přepínání a zastaví stahování snímků. |
+
+U polského města vybere režim **Automaticky podle polohy** polský radar.
+V poli **Varianta snímku IMGW** můžete ponechat výchozí **CMAX** pro nejsilnější
+odraz v celém sloupci nebo vybrat **SRI** pro odhad intenzity srážek u země.
+SRI je radarový odhad. Srážky se mohou ještě před dopadem odpařit.
+Zvolená varianta se uchová i při přepnutí na jiný stát a je součástí zálohy.
+Nastavení masky českého radaru se tím nezmění.
 
 Ruční výběr nemění počasí ani časové pásmo. Například pro město **Jelenia Góra**
 v Polsku ponechte své město a vyberte **ČHMÚ – Česko** a **50 km**.
@@ -409,29 +417,47 @@ Pokud poloha leží zcela mimo mapu zvoleného radaru, hodiny přiblíží stře
 vybrané země a skryjí značku polohy. Přehled celého státu zůstává dostupný.
 Mapy obsahují hranice a města. Pro zpracování a načítání snímků hodiny využívají pomocný server.
 
+V části **Barevná škála** uvidíte vedle každé volby náhled barev. Ponecháte-li
+**Automaticky**, použijí hodiny barvy zvoleného radaru. Českou, slovenskou
+nebo polskou škálu můžete také zvolit pro všechny země. Česká škála začíná
+na 4 dBZ, slabší odrazy zůstanou černé. Barvy lze změnit bez opakovaného
+stahování měření. **Legenda na displeji** je ve výchozím nastavení skrytá.
+Můžete ji zobrazit svisle vlevo či vpravo nebo vodorovně dole. Pro SRI ukazuje intenzitu
+v mm/h, pro ostatní produkty odrazivost v dBZ. Záloha uchovává obě volby.
+Obnova starší zálohy nastaví automatické barvy a skrytou legendu.
+
+Když pomocný server není dostupný, hodiny načtou české PNG přímo z ČHMÚ.
+V tomto režimu používají české barvy i pro legendu. Uloženou předvolbu
+nezmění a po návratu k číselným datům se znovu uplatní.
+
 Ve výchozím nastavení zůstávají místa bez dat černá. Pokud zapnete
 **Šrafovat oblasti bez dat**, šedé čáry při přiblížení vyznačí místa za okrajem
-české i slovenské mapy. Na slovenské mapě označí také místa s chybějícím měřením.
+mapy. V číselných datech označí také místa s chybějícím měřením.
 Záloha tuto volbu uchovává. Po obnovení starší zálohy bez této volby bude
 šrafování vypnuté.
 
-Slovenský radar podporuje nejvýše 10 snímků. Nastavení 11–15 proto pro SK
+Slovenský i polský radar podporují nejvýše 10 snímků. Nastavení 11–15 proto pro SK a PL
 použije 10, česká preference se zachová. Seznam s nejnovějším měřením
 starším než 30 minut se odmítne. Při výpadku zůstane poslední připravená
 animace s původními časy a chybovým stavem v diagnostice.
 
-Po aktualizaci ze starší verze zůstane výběr automatický. Pokud u dříve
-uložené slovenské polohy chybí kód země `SK`, pro automatickou volbu město
-jednou znovu vyhledejte, vyberte a uložte.
+Pokud jste polské město uložili před přidáním Polska, vyhledejte je jednou
+znovu a uložte. Hodiny tak pro automatický výběr získají kód `PL`. Stejně
+postupujte u starší slovenské polohy bez kódu `SK`. Při ruční volbě radaru
+můžete ponechat původní město. Přehled Polska zobrazuje hlavní města
+vojvodství a další orientační body. Při přiblížení mapa vybírá z 97 měst.
+
+Polské snímky zpracovává server z [dat IMGW-PIB](https://danepubliczne.imgw.pl/pl/datastore?product=HVD_COMPO_CMAX_250.comp.cmax).
+Viz [informace o zdrojích](THIRD_PARTY_NOTICES.md).
 
 Slovenská radarová data: SHMÚ, [CC BY 4.0](https://opendata.shmu.sk/README.txt).
 Zdrojové snímky se uchovávají v PSRAM,
-takže běžná změna rozsahu nevyžaduje nové stažení. SK zdrojová cache má rozpočet
+takže běžná změna rozsahu nevyžaduje nové stažení. Zdrojová cache pro SK a PL má rozpočet
 1 MiB a ponechává rezervu volné paměti. Při mimořádně velkých souborech se mohou
 uvolnit starší zdroje; připravené snímky animace zůstávají zachované. Změna rozsahu
 pak může vyžadovat doplnění uvolněných zdrojů. Aktualizace ve stejném výřezu
-stahuje pouze chybějící snímky i po delší pauze. Mapa a města se kreslí v hodinách. Slovenské snímky používají indexovanou
-paletu RGB565 podle legendy SHMÚ, stále s jedním bajtem na pixel. Poloha
+stahuje pouze chybějící snímky i po delší pauze. Mapa a města se kreslí v hodinách. Každý pixel obsahuje jeden bajt naměřených dat. U českého radaru s maskou
+přibývá jeden bit na pixel. Hodiny při vykreslení použijí zvolenou paletu RGB565. Poloha
 měst a vzorkování rastru používají společný výpočet středů pixelů.
 Hranice: Natural Earth (public domain),
 města: [GeoNames](https://www.geonames.org/) (CC BY 4.0).
@@ -1000,6 +1026,19 @@ firmware release** vyžaduje konkrétní stabilní SemVer a má samostatný pře
 pro vytvoření neměnného GitHub Release. Bez něj pouze sestaví a zkontroluje
 dočasný artifact. Pages z nejnovějšího stabilního GitHub Release přebírá čtyři
 factory části, instalační manifest, samostatný OTA obraz a jeho metadata.
+
+## Zkouška radaru přes USB
+
+Ve vývojovém firmwaru po synchronizaci času odešlete přes USB například
+`RADARTEST PL 50` pro okolí Jelení Hory nebo `RADARTEST PL 50 SRI` pro odhad srážek u země. Zvolte `CZ`, `SK` nebo `PL`
+a rozsah `25`, `50`, `100`, `200` nebo `0` pro celý stát. Náhled dočasně
+pozastaví automatické střídání obrazovek. Uloženou polohu a volbu radaru
+nemění. Ukončete ho příkazem `RADARTESTOFF` nebo vyčkejte dvě minuty.
+Za variantu snímku (`MAX`, `MASK`, `ZMAX`, `CMAX`, `SRI`) můžete přidat čísla pro
+paletu (0 automatická, 1 česká, 2 slovenská, 3 polská) a legendu (0 vypnutá,
+1 vlevo, 2 dole, 3 vpravo). Například `RADARTEST PL 0 CMAX 0 3` zobrazí
+polský radar s legendou vpravo.
+Pro snímek náhledu pošlete `SCREENSHOT` ve stejném sériovém spojení.
 
 ## Screenshot displeje přes USB
 

@@ -1,11 +1,36 @@
-#include "../WaveshareHodiny/SlovakRadarFrame.h"
-#include <fstream>
-#include <vector>
-#include <random>
+#include "../WaveshareHodiny/NrdRadarFrame.h"
 #include <cassert>
+#include <fstream>
 #include <iostream>
-int main(int argc,char**argv){assert(argc==2);std::ifstream in(argv[1],std::ios::binary);std::vector<uint8_t> original((std::istreambuf_iterator<char>(in)),{});nrd2::Frame f;assert(f.open(original.data(),original.size()));uint8_t out[800];assert(!f.row(550,out));for(int y=0;y<550;y++)assert(f.row(y,out) && f.validateRow(y));
-for(size_t n:{0ul,31ul,2235ul,original.size()-1})assert(!f.open(original.data(),n));
-std::mt19937 rng(42);for(int t=0;t<2000;t++){auto p=original;for(int k=0;k<4;k++)p[rng()%p.size()]=rng()%256;if(f.open(p.data(),p.size()))for(unsigned y=0;y<550;y++)if(f.validateRow(y)!=f.row(y,out))assert(false);}
-std::cout<<"PASS: C++ decoder bounds, truncated files and 2000 deterministic mutations (ASan/UBSan)\n";
+#include <random>
+#include <string>
+#include <vector>
+
+int main(int argc, char **argv) {
+  assert(argc == 2 || argc == 3);
+  const std::string product = argc == 3 ? argv[2] : "sk";
+  assert(product == "sk" || product == "pl" || product == "sri" || product == "cz" || product == "mask");
+  const bool polish = product == "pl" || product == "sri";
+  const auto &grid = product == "cz" ? nrd3::CZ : product == "mask" ? nrd3::CZ_MASKED :
+                     product == "sri" ? nrd3::PL_SRI : polish ? nrd3::PL : nrd3::SK;
+  std::ifstream in(argv[1], std::ios::binary);
+  std::vector<uint8_t> original((std::istreambuf_iterator<char>(in)), {});
+  nrd3::Frame frame;
+  assert(!frame.open(original.data(), original.size(), polish ? nrd3::SK : nrd3::PL));
+  assert(frame.open(original.data(), original.size(), grid));
+  std::vector<uint8_t> out(grid.width);
+  assert(!frame.row(grid.height, out.data()));
+  for (int y = 0; y < grid.height; ++y)
+    assert(frame.row(y, out.data()) && frame.validateRow(y));
+  for (size_t n : {size_t(0), size_t(31), grid.dataOffset()-1, original.size()-1})
+    assert(!frame.open(original.data(), n, grid));
+  std::mt19937 rng(42);
+  for (int t = 0; t < 2000; ++t) {
+    auto p = original;
+    for (int k = 0; k < 4; ++k) p[rng()%p.size()] = rng()%256;
+    if (frame.open(p.data(), p.size(), grid))
+      for (unsigned y = 0; y < grid.height; ++y)
+        assert(frame.validateRow(y) == frame.row(y, out.data()));
+  }
+  std::cout << "PASS: " << grid.country << " decoder bounds, truncated files and 2000 deterministic mutations\n";
 }

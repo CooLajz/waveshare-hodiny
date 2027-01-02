@@ -121,6 +121,9 @@ char displayedRadarTime[6] = "";
 uint16_t displayedRadarRadiusKm = 50;
 bool radarRadiusApplyPending = false;
 unsigned long radarRadiusApplyAt = 0;
+#if !FIRMWARE_RELEASE
+unsigned long radarPreviewStartedAt = 0;
+#endif
 bool automaticRadarRotationPaused = true;
 unsigned long displayModeStartedAt = 0;
 bool radarRotationWaitingForCycle = false;
@@ -450,6 +453,13 @@ void handleSettingsOpen() {
 }
 
 void handleRadarVisibility(bool visible) {
+#if !FIRMWARE_RELEASE
+  if (radarPreviewStartedAt) {
+    if (visible) return;  // USB starts the requested provider directly.
+    radarPreviewStartedAt = 0;
+    digitalAppearanceApplyPending = true;
+  }
+#endif
   displayModeStartedAt = millis();
   automaticRadarRotationPaused = false;
   radarRotationWaitingForCycle = false;
@@ -549,6 +559,12 @@ void showDisplayPage(uint8_t page, int8_t direction) {
 }
 
 void maintainAutomaticRadarRotation() {
+#if !FIRMWARE_RELEASE
+  if (radarPreviewStartedAt) {
+    if (millis() - radarPreviewStartedAt >= 120000UL) clockDashboardSetRadarVisible(false);
+    return;
+  }
+#endif
   const ClockConfig config = runtimeConfigSnapshot();
   const bool allowed = config.automaticRadarRotation &&
       WiFi.status() == WL_CONNECTED && timeWasSynchronized &&
@@ -767,6 +783,76 @@ void handleSettingsFirmwareInstall() {
   firmwareUpdateServiceRequestCheck(true);
 }
 
+#if !FIRMWARE_RELEASE
+// USB-only preview: no writes to the weather location, radar settings or NVS.
+// RADARTEST PL 0, RADARTEST PL 50 SRI, RADARTEST SK 50, RADARTEST CZ 200, RADARTESTOFF.
+void previewRadarOverUsb(const String &command) {
+  ClockConfig *config = dashboardConfigStorage.get();
+  if (!config || !timeWasSynchronized) {
+    Serial.println("RADAR_TEST_NOT_READY");
+    return;
+  }
+  xSemaphoreTake(runtimeConfigMutex, portMAX_DELAY);
+  *config = runtimeConfig;
+  xSemaphoreGive(runtimeConfigMutex);
+  if (command == "RADARTESTOFF") {
+    radarPreviewStartedAt = 0;
+    clockDashboardSetRadarVisible(false);
+    clockDashboardApplyConfiguration(*config);
+    Serial.println("RADAR_TEST_OFF");
+    return;
+  }
+  // Optional display overrides exercise the real renderer without changing saved preferences.
+  char country[3] = {}, product[5] = {}, extra = 0;
+  unsigned km = 0, palette = config->radarPalette, legend = config->radarLegend;
+  const int fields = sscanf(command.c_str(), "RADARTEST %2[A-Z] %u %4[A-Z] %u %u%c",
+                            country, &km, product, &palette, &legend, &extra);
+  const bool validProduct = (!strcmp(country, "PL") && (!strcmp(product, "SRI") || !strcmp(product, "CMAX"))) ||
+                            (!strcmp(country, "CZ") && (!strcmp(product, "MAX") || !strcmp(product, "MASK"))) ||
+                            (!strcmp(country, "SK") && !strcmp(product, "ZMAX"));
+  if ((fields != 2 && fields != 3 && fields != 5) || (fields >= 3 && !validProduct) ||
+      palette > CLOCK_PALETTE_IMGW || legend > CLOCK_LEGEND_RIGHT ||
+      (km != 0 && km != 25 && km != 50 && km != 100 && km != 200)) {
+    Serial.println("RADAR_TEST_INVALID");
+    return;
+  }
+  config->radarPalette = palette;
+  config->radarLegend = legend;
+  if (!strcmp(country, "PL")) {
+    config->openMeteoCountry = CLOCK_LOCATION_COUNTRY_POLAND;
+    config->radarPolishProduct = !strcmp(product, "SRI") ? CLOCK_IMGW_SRI : CLOCK_IMGW_CMAX;
+    config->openMeteoLatitude = 50.89973f;
+    config->openMeteoLongitude = 15.72899f;
+  } else if (!strcmp(country, "SK")) {
+    config->openMeteoCountry = CLOCK_LOCATION_COUNTRY_SLOVAKIA;
+    config->openMeteoLatitude = 48.736f;
+    config->openMeteoLongitude = 19.146f;
+  } else if (!strcmp(country, "CZ")) {
+    if (fields >= 3) config->radarSource = !strcmp(product, "MASK") ?
+        CLOCK_RADAR_SOURCE_MAX_Z_MASKED : CLOCK_RADAR_SOURCE_MAX_Z;
+    config->openMeteoCountry = CLOCK_LOCATION_COUNTRY_CZECHIA;
+    config->openMeteoLatitude = 49.1951f;
+    config->openMeteoLongitude = 16.6068f;
+  } else {
+    Serial.println("RADAR_TEST_INVALID");
+    return;
+  }
+  config->radarMode = CLOCK_RADAR_AUTO;
+  config->radarRadiusKm = km;
+  clockDashboardApplyConfiguration(*config);
+  radarPreviewStartedAt = millis();
+  clockDashboardSetRadarVisible(true);
+  if (clockDashboardRadarVisible()) {
+    chmiRadarServiceSetActive(true, false, *config);
+    Serial.println("RADAR_TEST_ON");
+  } else {
+    radarPreviewStartedAt = 0;
+    digitalAppearanceApplyPending = true;
+    Serial.println("RADAR_TEST_BUSY");
+  }
+}
+#endif
+
 void handleUsbCommands() {
 #if !FIRMWARE_RELEASE
   while (Serial.available() > 0) {
@@ -780,6 +866,8 @@ void handleUsbCommands() {
         } else {
           screenshotTransferActive = true;
         }
+      } else if (usbCommand.startsWith("RADARTEST") && !screenshotTransferActive) {
+        previewRadarOverUsb(usbCommand);
       } else if (usbCommand == "DISPLAYSTATS" && !screenshotTransferActive) {
         displayDriverPrintRenderStats(Serial);
       } else if ((usbCommand == "PANELCLOCK30" || usbCommand == "PANELCLOCK12") &&
